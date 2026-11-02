@@ -132,7 +132,6 @@ def create_timepoint_selector(
 ):
     return ui.column(
         5,
-        ui.output_ui("preload_progress"),
         ui.div({"class": "image-container"}, ui.output_ui("plot_image")),
         time_point_navigator("time", name="time", choices=times),
         time_point_navigator("point", name="point", choices=points),
@@ -170,6 +169,7 @@ def create_timepoint_selector(
             ui.input_action_button("save", "Save"),
             ui.input_dark_mode(id="color_mode", mode=None),
         ),
+        ui.output_ui("preload_progress"),
     )
 
 

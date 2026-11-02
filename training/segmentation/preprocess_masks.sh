@@ -7,7 +7,7 @@
 #SBATCH -t 1:00:00
 #SBATCH --mem=32GB
 
-DATABASE_PATH="/mnt/towbin.data/shared/spsalmon/towbinlab_segmentation_database/datasets/yap_paper/body/"
+DATABASE_PATH="/mnt/towbin.data/shared/spsalmon/towbinlab_segmentation_database/datasets/yap_paper/pharynx/"
 PREPROCESSING_TYPE="binarize"  # Change this to the desired preprocessing type
 KEEP_ONLY_BIGGEST_OBJECT=false
 
