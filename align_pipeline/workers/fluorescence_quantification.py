@@ -30,17 +30,18 @@ def quantify_fluorescence_from_file_path(
         print(f"Could not extract time and point from {source_image_path}.")
         return None
 
-    source_image = image_handling.read_tiff_file(
-        source_image_path, channels_to_keep=[source_image_channel]
-    )
-    mask = image_handling.read_tiff_file(mask_path)
-
     measurements = {
         "Time": time,
         "Point": point,
     }
 
     try:
+        # reading is inside the try so that a corrupted / unreadable image
+        # does not crash the whole block
+        source_image = image_handling.read_tiff_file(
+            source_image_path, channels_to_keep=[source_image_channel]
+        )
+        mask = image_handling.read_tiff_file(mask_path)
         results = compute_fluorescence_in_mask(
             source_image,
             mask,

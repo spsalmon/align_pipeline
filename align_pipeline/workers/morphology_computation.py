@@ -28,16 +28,23 @@ def compute_morphological_features_from_file_path(
         )
         return None
 
-    str_mask = image_handling.read_tiff_file(straightened_mask_path)
+    try:
+        str_mask = image_handling.read_tiff_file(straightened_mask_path)
+        feature_values = worm_features.compute_mask_morphological_features(
+            str_mask, pixelsize, features
+        )
+    except Exception as e:
+        # a single corrupted / unreadable mask should not crash the whole block
+        logging.warning(
+            f"Could not compute morphological features for "
+            f"{straightened_mask_path}, filling with null: {e}"
+        )
+        feature_values = {feature: None for feature in features}
 
-    features = worm_features.compute_mask_morphological_features(
-        str_mask, pixelsize, features
-    )
+    feature_values["Time"] = time
+    feature_values["Point"] = point
 
-    features["Time"] = time
-    features["Point"] = point
-
-    return features
+    return feature_values
 
 
 def main(input_pickle, output_file, block_config, config, n_jobs):
