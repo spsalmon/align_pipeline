@@ -6,7 +6,9 @@ database_path: "/mnt/towbin.data/shared/spsalmon/towbinlab_classification_databa
 database_configs: {
   'pharynx': {
       'size': 2000,
-      # 'stage_proportions': {'L1': 0.25, 'L2': 0.25, 'L3': 0.25, 'L4': 0.25,},
+      # the egg stage takes only eggs, the other stages split their share with
+      # class_proportions (whose egg entry is then ignored)
+      # 'stage_proportions': {'egg': 0.1, 'L1': 0.2, 'L2': 0.2, 'L3': 0.2, 'L4': 0.2, 'adult': 0.1},
       'channel': [0],
       'strains': ["186", "160", "125", "318", "446"],
       'magnifications': ["10x"],

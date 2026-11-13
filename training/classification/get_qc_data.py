@@ -1,6 +1,7 @@
 import argparse
 import os
 import shutil
+import sys
 from concurrent.futures import ThreadPoolExecutor
 
 import numpy as np
@@ -14,6 +15,14 @@ from align_toolbox.foundation.file_handling import read_filemap
 from align_toolbox.foundation.image_handling import read_tiff_file
 from tifffile import imwrite
 from tqdm import tqdm
+
+# the gathering scripts share their stage logic through training/utils
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "utils")
+)
+from stage_utils import get_point_value  # noqa: E402
+from stage_utils import get_stage_boundaries  # noqa: E402
+from stage_utils import is_missing  # noqa: E402
 
 np.random.seed(387799)
 
@@ -210,6 +219,81 @@ def find_all_relevant_filemaps(
     return filemaps
 
 
+def assign_stages(filemap, stage_proportions, extra_adulthood_time):
+    """Return the stage of every frame of a single point's filemap.
+
+    Without ``stage_proportions`` every frame is ``unknown``. Otherwise frames
+    outside every annotated stage get None, so they are never sampled. Stages
+    are half-open so that each frame gets a single stage; the last one includes
+    its end.
+    """
+    if not stage_proportions:
+        return np.full(filemap.height, "unknown", dtype=object)
+
+    frame_stages = np.full(filemap.height, None, dtype=object)
+    times, stages = get_stage_boundaries(
+        filemap, stage_proportions, extra_adulthood_time
+    )
+    time = filemap.get_column("Time").to_numpy()
+    for i, stage in enumerate(stages):
+        stage_beg, stage_end = times[i], times[i + 1]
+        if is_missing(stage_beg) or is_missing(stage_end):
+            continue
+        is_last = i == len(stages) - 1
+        before_end = time <= stage_end if is_last else time < stage_end
+        frame_stages[(time >= stage_beg) & before_end] = stage
+    return frame_stages
+
+
+def get_egg_mask(time, qc, hatch_time):
+    """Return which frames show an egg.
+
+    Those are the frames QC labelled ``egg``, and, when HatchTime is annotated,
+    every frame before it that is not a confirmed error.
+    """
+    eggs = qc == "egg"
+    if not is_missing(hatch_time):
+        eggs |= (time < hatch_time) & (qc != "error")
+    return eggs
+
+
+def find_potential_errors(volume, experiment_time, qc, lmbda, threshold):
+    """Return the indices of the potential errors and of the subsampled good frames.
+
+    Frames whose residual to the smoothed growth curve exceeds the ``threshold``
+    quantile are potential errors; the others are good, of which only 5% are
+    kept. Confirmed errors are in neither. ``volume`` must hold the worm's
+    growth curve only, eggs excluded.
+    """
+    no_frames = np.array([], dtype=int)
+    # skip the series if it has less than 10 data points
+    if np.sum(~np.isnan(volume)) < 10:
+        return no_frames, no_frames
+
+    corrected_volume = correct_series_with_classification(volume, qc)
+    smoothed_volume = smooth_series_classified(
+        volume,
+        experiment_time,
+        qc=qc,
+        lmbda=lmbda,
+    )
+    normalized_residuals = np.abs(
+        (corrected_volume - smoothed_volume) / smoothed_volume
+    )
+
+    threshold_value = np.quantile(normalized_residuals, threshold)
+    candidates = np.where(qc != "error")[0]
+    potential_errors = candidates[normalized_residuals[candidates] > threshold_value]
+    potential_good = candidates[normalized_residuals[candidates] <= threshold_value]
+
+    # drop 95% of potential good to reduce dataset size
+    if len(potential_good) > 0:
+        potential_good = np.random.choice(
+            potential_good, size=int(len(potential_good) * 0.05), replace=False
+        )
+    return potential_errors, potential_good
+
+
 def get_images_from_filemap(
     filemap_path,
     database_config,
@@ -252,6 +336,7 @@ def get_images_from_filemap(
         )
 
     database = pl.DataFrame(schema=DATABASE_SCHEMA)
+    stage_proportions = database_config.get("stage_proportions", None)
 
     seg_column = find_column(filemap_df.columns, seg_name)
     seg_columns = [seg_column] if seg_column is not None else []
@@ -295,6 +380,7 @@ def get_images_from_filemap(
         "Point",
         "Time",
         "ExperimentTime",
+        "HatchTime",
         "M1",
         "M2",
         "M3",
@@ -349,58 +435,45 @@ def get_images_from_filemap(
                             | (pl.col("Time") > molt_time + 4)
                         )
 
-            point = filemap.select(pl.col("Point")).row(0)[0]
+            if filemap.height == 0:
+                continue
+            point = get_point_value(filemap, "Point")
             # writable: polars may hand out a read-only view, and older align_toolbox
             # smoothers interpolate in place and return all NaN when they cannot write
-            volume = (
-                filemap.select(pl.col(volume_columns[0]))
-                .to_numpy(writable=True)
-                .squeeze()
-            )
-            # skip point if less than 10 data points
-            if np.sum(~np.isnan(volume)) < 10:
-                continue
+            volume = filemap.get_column(volume_columns[0]).to_numpy(writable=True)
             # A failed straightening or an empty mask leaves an all-zero image and
             # no volume. Those are obvious errors that only waste annotation time.
-            # Computed before smoothing, which may fill the NaNs of volume in place.
             non_empty = volume > 0
-            worm_types = filemap.select(pl.col(worm_type_column)).to_numpy().squeeze()
-            corrected_volume = correct_series_with_classification(volume, worm_types)
+            worm_types = filemap.get_column(worm_type_column).to_numpy()
+            experiment_time = filemap.get_column("ExperimentTime").to_numpy()
+            time = filemap.get_column("Time").to_numpy()
 
-            experiment_time = (
-                filemap.select(pl.col("ExperimentTime")).to_numpy().squeeze()
+            # Eggs are not part of the worm's growth curve, so they are left out
+            # of it, the same way frames after adulthood are. This also keeps
+            # them from being picked again as good or potential errors.
+            egg_mask = get_egg_mask(
+                time, worm_types, get_point_value(filemap, "HatchTime")
             )
-
-            smoothed_volume = smooth_series_classified(
-                volume,
-                experiment_time,
-                qc=worm_types,
+            series_frames = np.where(~egg_mask)[0]
+            # fancy indexing copies, so smoothing cannot touch volume
+            potential_errors, potential_good = find_potential_errors(
+                volume[series_frames],
+                experiment_time[series_frames],
+                worm_types[series_frames],
                 lmbda=lmbda,
+                threshold=threshold,
             )
-
-            normalized_residuals = (
-                corrected_volume - smoothed_volume
-            ) / smoothed_volume
-
+            potential_errors = series_frames[potential_errors]
+            potential_good = series_frames[potential_good]
+            eggs = np.where(egg_mask)[0]
             confirmed_errors = np.where(worm_types == "error")[0]
-            threshold_value = np.quantile(np.abs(normalized_residuals), threshold)
-            potential_errors = np.where(np.abs(normalized_residuals) > threshold_value)[
-                0
-            ]
-            potential_good = np.where(np.abs(normalized_residuals) <= threshold_value)[
-                0
-            ]
-            # remove confirmed errors from potential errors
-            potential_errors = np.setdiff1d(potential_errors, confirmed_errors)
-            # remove confirmed errors from potential good
-            potential_good = np.setdiff1d(potential_good, confirmed_errors)
 
-            # drop 95% of potential good to reduce dataset size
-            if len(potential_good) > 0:
-                potential_good = np.random.choice(
-                    potential_good, size=int(len(potential_good) * 0.05), replace=False
-                )
-            eggs = np.where(worm_types == "egg")[0]
+            frame_stages = assign_stages(
+                filemap, stage_proportions, extra_adulthood_time
+            )
+            if stage_proportions:
+                # eggs are a stage of their own in stage proportion mode
+                frame_stages[egg_mask] = "egg"
 
             # Vectorized creation of all rows
             indices = np.concatenate(
@@ -418,30 +491,27 @@ def get_images_from_filemap(
             keep = non_empty[indices]
             indices = indices[keep]
             classes = classes[keep]
+            stages = frame_stages[indices]
 
-            images = filemap.select(pl.col("raw")).to_numpy().squeeze()[indices]
+            images = filemap.get_column("raw").to_numpy()[indices]
             # replace external.data/TowbinLab by towbin.data/shared
             images = [fix_storage_path(img) for img in images]
 
-            masks = filemap.select(pl.col(seg_column)).to_numpy().squeeze()[indices]
+            masks = filemap.get_column(seg_column).to_numpy()[indices]
             masks = [fix_storage_path(m) for m in masks]
 
             # only keep if both image and mask exist
             valid_indices = get_valid_indices(images, masks)
-            classes = [classes[i] for i in valid_indices]
-            images = [images[i] for i in valid_indices]
-            masks = [masks[i] for i in valid_indices]
             filemap_rows = [
                 {
-                    "Class": clss,
-                    "Image": img,
+                    "Class": classes[i],
+                    "Image": images[i],
                     "Microscope": microscope,
                     "Point": point,
-                    "Stage": "unknown",
-                    "Mask": mask,
+                    "Stage": stages[i],
+                    "Mask": masks[i],
                 }
-                for clss, img, mask in zip(classes, images, masks)
-                # for clss, img in zip(classes, images)
+                for i in valid_indices
             ]
             rows.extend(filemap_rows)
         database = pl.DataFrame(
@@ -450,33 +520,35 @@ def get_images_from_filemap(
         )
     else:
         for filemap in filemaps_of_points:
-            point = filemap.select(pl.col("Point")).row(0)[0]
+            point = get_point_value(filemap, "Point")
 
             # if we have volume information, we can already remove all images where it's nan or 0
             if len(volume_columns) > 0:
                 filemap = filemap.filter(pl.col(volume_columns[0]).is_not_nan())
                 filemap = filemap.filter(pl.col(volume_columns[0]) != 0)
+            if filemap.height == 0:
+                continue
 
-            images = filemap.select(pl.col("raw")).to_numpy().squeeze()
+            stages = assign_stages(filemap, stage_proportions, extra_adulthood_time)
+
+            images = filemap.get_column("raw").to_list()
             images = [fix_storage_path(img) for img in images]
 
-            masks = filemap.select(pl.col(seg_column)).to_numpy().squeeze()
+            masks = filemap.get_column(seg_column).to_list()
             masks = [fix_storage_path(m) for m in masks]
 
             valid_indices = get_valid_indices(images, masks)
-            images = [images[i] for i in valid_indices]
-            masks = [masks[i] for i in valid_indices]
 
             filemap_rows = [
                 {
                     "Class": "unknown",
-                    "Image": img,
+                    "Image": images[i],
                     "Microscope": microscope,
                     "Point": point,
-                    "Stage": "unknown",
-                    "Mask": mask,
+                    "Stage": stages[i],
+                    "Mask": masks[i],
                 }
-                for img, mask in zip(images, masks)
+                for i in valid_indices
             ]
             rows.extend(filemap_rows)
         database = pl.DataFrame(
@@ -487,47 +559,77 @@ def get_images_from_filemap(
     return database
 
 
-def sample_database(database, total_images, class_proportions, scope_proportions):
+def get_class_proportions_of_stage(class_proportions, stage):
+    """Return the class proportions to sample within ``stage``.
+
+    The egg stage holds eggs only, so its share is set by ``stage_proportions``
+    and the ``egg`` entry of ``class_proportions`` is ignored. The other stages
+    hold no eggs, so they share their images between the remaining classes,
+    rescaled to sum to 1. Without stages (``stage`` is None),
+    ``class_proportions`` is used as is.
+    """
+    if stage is None:
+        return class_proportions
+    if stage == "egg":
+        return {"egg": 1.0}
+    worm_classes = {cls: p for cls, p in class_proportions.items() if cls != "egg"}
+    total = sum(worm_classes.values())
+    if total == 0:
+        return {}
+    return {cls: p / total for cls, p in worm_classes.items()}
+
+
+def sample_database(
+    database,
+    total_images,
+    class_proportions,
+    scope_proportions,
+    stage_proportions=None,
+):
     """Sample ``total_images`` rows of the gathered database.
 
-    ``class_proportions`` and ``scope_proportions`` (keyed by the unified
-    microscope name) are optional. When both are set, each (scope, class) pair
-    gets ``total_images * scope_prop * class_prop`` images. Scopes missing from
-    ``scope_proportions`` are dropped. A group with fewer images than requested
-    contributes all of its images.
+    ``scope_proportions`` (keyed by the unified microscope name),
+    ``stage_proportions`` and ``class_proportions`` are all optional and
+    combine: each (scope, stage, class) group gets
+    ``total_images * scope_prop * stage_prop * class_prop`` images, with the
+    class proportions of each stage given by ``get_class_proportions_of_stage``.
+    Scopes and stages missing from their proportions are dropped. A group with
+    fewer images than requested contributes all of its images.
     """
-    if scope_proportions:
-        groups = [
-            (pl.col("Microscope") == scope, prop, scope)
-            for scope, prop in scope_proportions.items()
-        ]
-    else:
-        groups = [(pl.lit(True), 1.0, None)]
-
-    if class_proportions:
-        groups = [
-            (
-                scope_filter & (pl.col("Class") == cls),
-                scope_prop * class_prop,
-                (scope, cls),
-            )
-            for scope_filter, scope_prop, scope in groups
-            for cls, class_prop in class_proportions.items()
-        ]
+    scopes = list(scope_proportions.items()) if scope_proportions else [(None, 1.0)]
+    stages = list(stage_proportions.items()) if stage_proportions else [(None, 1.0)]
 
     sampled_database = pl.DataFrame(schema=DATABASE_SCHEMA)
-    for group_filter, prop, group in groups:
-        count = int(total_images * prop)
-        group_images = database.filter(group_filter)
-        if group is not None and group_images.height < count:
-            print(
-                f"Only {group_images.height} images available for {group}, "
-                f"{count} requested."
-            )
-        n = min(count, group_images.height)
-        sampled_database = sampled_database.vstack(
-            group_images.sample(n, with_replacement=False)
-        )
+    for scope, scope_prop in scopes:
+        for stage, stage_prop in stages:
+            if class_proportions:
+                classes = get_class_proportions_of_stage(
+                    class_proportions, stage
+                ).items()
+            else:
+                classes = [(None, 1.0)]
+            for cls, class_prop in classes:
+                group_filter = pl.lit(True)
+                for column, value in [
+                    ("Microscope", scope),
+                    ("Stage", stage),
+                    ("Class", cls),
+                ]:
+                    if value is not None:
+                        group_filter = group_filter & (pl.col(column) == value)
+                group = tuple(v for v in (scope, stage, cls) if v is not None)
+
+                count = int(total_images * scope_prop * stage_prop * class_prop)
+                group_images = database.filter(group_filter)
+                if group and group_images.height < count:
+                    print(
+                        f"Only {group_images.height} images available for {group}, "
+                        f"{count} requested."
+                    )
+                n = min(count, group_images.height)
+                sampled_database = sampled_database.vstack(
+                    group_images.sample(n, with_replacement=False)
+                )
     return sampled_database
 
 
@@ -675,6 +777,7 @@ if __name__ == "__main__":
             total_images,
             class_proportions,
             database_config.get("scope_proportions", None),
+            database_config.get("stage_proportions", None),
         )
         if get_classes:
             # sort the dataset by class to group similar images together

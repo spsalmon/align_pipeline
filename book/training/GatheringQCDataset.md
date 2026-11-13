@@ -18,9 +18,12 @@ The script lives in `training/classification/`, with example configs under
 - **Labelled mode** (`class_proportions` is set): the script uses the existing
   growth curves and QC annotations to propose class labels. It fits a smooth
   growth curve per point, flags timepoints whose residual exceeds a quantile
-  `threshold` as `potential_error`, keeps confirmed `error` and `egg`
-  annotations, and subsamples `good` points. Images are then sampled to match
-  `class_proportions`.
+  `threshold` as `potential_error`, keeps confirmed `error` annotations, and
+  subsamples `good` points. Eggs (frames QC labelled `egg`, plus every frame
+  before `HatchTime` that is not a confirmed error) are left out of the growth
+  curve, the same way frames after adulthood are, so an egg is only ever
+  sampled as `egg`. Images are then sampled to match `class_proportions`
+  (and `stage_proportions`, if set).
 - **Unlabelled mode** (`class_proportions: null`): the script simply samples
   valid images (non-NaN, non-zero volume where available) to reach the requested
   size, labelling everything `unknown` for manual annotation later.
@@ -40,6 +43,7 @@ database_path: "/mnt/towbin.data/shared/spsalmon/towbinlab_classification_databa
 database_configs: {
   'pharynx': {
       'size': 2000,
+      # 'stage_proportions': {'egg': 0.1, 'L1': 0.2, 'L2': 0.2, 'L3': 0.2, 'L4': 0.2, 'adult': 0.1},
       'channel': [0],
       'strains': ["186", "160", "125", "318", "446"],
       'magnifications': ["10x"],
@@ -85,14 +89,23 @@ experiments_to_exclude: []
     (e.g. `["10x"]`); case variations are generated automatically. Note the
     key is plural and takes a list — a singular `magnification: "10x"` entry is
     not read and silently disables the filter, so check older configs for it.
-  - **stage_proportions** : optional. Only its presence matters (its per-stage
-    values are not otherwise used): setting it restricts the scan to
-    GUI-annotated filemaps (`analysis_filemap_annotated`) instead of all
-    filemaps.
+  - **stage_proportions** : optional. The target proportion of images from
+    each developmental stage, in the same form as for the
+    [segmentation dataset](https://spsalmon.github.io/align_pipeline/training/gatheringsegmentationdataset):
+    `{'egg': 0.1, 'L1': 0.2, 'L2': 0.2, 'L3': 0.2, 'L4': 0.2, 'adult': 0.1}`
+    (needs HatchTime and every molt) or `{'larva': 0.5, 'adult': 0.5}` (needs
+    only M4). `adult` ends `extra_adulthood_time` frames after M4. Setting it
+    restricts the scan to GUI-annotated filemaps (`analysis_filemap_annotated`),
+    and frames of points whose stage boundaries are not annotated are not
+    sampled. It combines with `class_proportions`: the `egg` stage holds only
+    eggs, so its share is set here and the `egg` entry of `class_proportions`
+    is ignored. Every other stage splits its images between the remaining
+    classes of `class_proportions`, rescaled to sum to 1.
   - **scope_proportions** : optional. The target proportion of images from
     each microscope, keyed by the canonical scope names of `scopes_alt_names`
-    (e.g. `{'squid': 0.5, 'ti2': 0.5}`). It combines with `class_proportions`:
-    each (scope, class) pair gets `size * scope_prop * class_prop` images.
+    (e.g. `{'squid': 0.5, 'ti2': 0.5}`). It combines with `stage_proportions`
+    and `class_proportions`: each (scope, stage, class) group gets
+    `size * scope_prop * stage_prop * class_prop` images.
     Microscopes missing from the mapping are left out of the dataset. Leave it
     out to sample regardless of the microscope.
 - **class_proportions** : the target proportion of each class
