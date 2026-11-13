@@ -1,6 +1,7 @@
 import argparse
 import os
 import shutil
+import sys
 
 import numpy as np
 import polars as pl
@@ -10,6 +11,12 @@ from align_toolbox.foundation.image_handling import read_tiff_file
 from joblib import Parallel, delayed
 from tifffile import imwrite
 from tqdm import tqdm
+
+# the gathering scripts share their stage logic through training/utils
+sys.path.insert(
+    0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "utils")
+)
+from stage_utils import get_stage_boundaries, is_missing  # noqa: E402
 
 np.random.seed(387799)
 
@@ -21,11 +28,6 @@ DATABASE_SCHEMA = {
     "Experiment": pl.String,
     "Channel": pl.Int64,
 }
-
-
-def is_missing(value):
-    # polars returns nulls as None, which np.isnan does not accept
-    return value is None or (isinstance(value, float) and np.isnan(value))
 
 
 def get_args():
@@ -260,36 +262,9 @@ def get_images_from_filemap(
                 }
                 rows.append(row)
             continue
-        if "larva" in stage_proportions.keys() and "adult" in stage_proportions.keys():
-            # handle experiments where only m4 is annotated
-            m4 = filemap.select(pl.col("M4")).row(0)[0]
-
-            if is_missing(m4):
-                continue
-
-            times = [0, m4, m4 + extra_adulthood_time]
-            stages = ["larva", "adult"]
-
-        elif (
-            "L1" in stage_proportions.keys()
-            and "L2" in stage_proportions.keys()
-            and "L3" in stage_proportions.keys()
-            and "L4" in stage_proportions.keys()
-        ):
-            # handle experiments where all larval stages are annotated
-
-            hatch_time, m1, m2, m3, m4 = filemap.select(
-                pl.col(["HatchTime", "M1", "M2", "M3", "M4"])
-            ).row(0)
-
-            adult_end = None if is_missing(m4) else m4 + extra_adulthood_time
-            times = [0, hatch_time, m1, m2, m3, m4, adult_end]
-            stages = ["egg", "L1", "L2", "L3", "L4", "adult"]
-        else:
-            raise ValueError(
-                "stage_proportions must contain 'larva' and 'adult', or 'L1' to "
-                f"'L4', got {list(stage_proportions.keys())}"
-            )
+        times, stages = get_stage_boundaries(
+            filemap, stage_proportions, extra_adulthood_time
+        )
 
         for i, stage in enumerate(stages):
             stage_beg = times[i]

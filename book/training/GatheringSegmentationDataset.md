@@ -25,14 +25,14 @@ database_path: "/mnt/towbin.data/shared/spsalmon/towbinlab_segmentation_database
 
 - database_configs : This section allows you to specify configurations for different types of images (e.g. brightfield, fluorescence, etc.) or structures (e.g. body, pharynx, etc.). For each type of image, you can specify parameters such as the size of the dataset, the proportions of different stages of development, the channels to include, and the strains and magnifications to consider.
 
-- stage_proportions : This parameter allows you to specify the proportions of different stages of development (e.g. L1, L2, L3, L4, adult) in the dataset. If set to null, the script will gather images randomly without considering the stage of development. If specified, the script will try to gather images in a way that matches the specified proportions as closely as possible. For this to be possible, ecdysis times should be available in the analysis filemaps of your experiments. This parameter can either be in the form {'eggs': 0.1, 'L1': 0.2, 'L2': 0.2, 'L3': 0.2, 'L4': 0.2, 'adult': 0.1}, in this information on hatch and all molts is required or in the form {'larvae': 0.5, 'adult': 0.5} where only M4 information is needed.
+- stage_proportions : This parameter allows you to specify the proportions of different stages of development (e.g. L1, L2, L3, L4, adult) in the dataset. If set to null, the script will gather images randomly without considering the stage of development. If specified, the script will try to gather images in a way that matches the specified proportions as closely as possible. For this to be possible, ecdysis times should be available in the analysis filemaps of your experiments. This parameter can either be in the form {'egg': 0.1, 'L1': 0.2, 'L2': 0.2, 'L3': 0.2, 'L4': 0.2, 'adult': 0.1}, in this information on hatch and all molts is required or in the form {'larva': 0.5, 'adult': 0.5} where only M4 information is needed.
 
 Example :
 ```yaml
 database_configs: {
   'brightfield': {
       'size': 1000,
-      'stage_proportions': {'eggs': 0.1, 'L1': 0.2, 'L2': 0.2, 'L3': 0.2, 'L4': 0.2, 'adult': 0.1},
+      'stage_proportions': {'egg': 0.1, 'L1': 0.2, 'L2': 0.2, 'L3': 0.2, 'L4': 0.2, 'adult': 0.1},
       'scope_proportions': {'ziva': 1.0},
       'channel': [0],
       'strains': null,
