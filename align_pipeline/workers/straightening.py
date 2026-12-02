@@ -83,10 +83,22 @@ def straighten_and_save(
     is_stack=False,
     channel_to_allign=None,
     keep_biggest_object=False,
+    alignment_image_path=None,
+    alignment_channel=None,
 ):
-    """Straighten image and save to output_path."""
+    """Straighten image and save to output_path.
+
+    For stacks, planes are registered to each other using an alignment image.
+    By default it is the first straightened channel (or the mask itself when
+    straightening a mask); alignment_image_path/alignment_channel override it,
+    so blocks straightened with the same mask and alignment image produce the
+    same warp and therefore the same output shape.
+    """
 
     try:
+        if alignment_image_path == source_image_path and alignment_channel is not None:
+            channel_to_allign = alignment_channel
+            alignment_image_path = None
         if channel_to_allign is None and source_image_channels is not None:
             channel_to_allign = source_image_channels[0]
 
@@ -109,6 +121,11 @@ def straighten_and_save(
                 source_image_channels,
             )
             image = image_preprocessing(image, keep_biggest_object)
+
+        if is_stack and alignment_image_path is not None:
+            image["allign"] = get_alignment_image(
+                alignment_image_path, alignment_channel
+            )
 
         try:
             if is_stack:
@@ -172,6 +189,14 @@ def get_image(
         return image_handling.read_tiff_file(
             source_image_path, channels_to_keep=source_image_channels
         )
+
+
+def get_alignment_image(alignment_image_path, alignment_channel):
+    """Read the stack used to register planes, keeping a single channel."""
+    image = image_handling.read_tiff_file(alignment_image_path)
+    if alignment_channel is not None:
+        image = image[:, alignment_channel, ...]
+    return image.squeeze()
 
 
 def straighten_zstack_image(image, mask):
@@ -242,6 +267,7 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
     input_files, output_files = utils.load_pickles(input_pickle, output_pickle)
     source_files = [f["source_image_path"] for f in input_files]
     mask_files = [f["mask_path"] for f in input_files]
+    alignment_files = [f.get("alignment_image_path") for f in input_files]
     os.makedirs(os.path.dirname(output_files[0]), exist_ok=True)
 
     is_stack, (z_dim, t_dim) = check_if_stack(
@@ -252,6 +278,8 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
     ), "4D images with both time and z dimensions are not supported yet."
     keep_biggest_object = block_config.get("keep_biggest_object", False)
     channel_to_allign = block_config.get("channel_to_allign", None)
+    alignment = block_config.get("straightening_alignment")
+    alignment_channel = alignment[1] if alignment is not None else None
 
     # allows us to request the same number of cores and not run into OOM issues when straightening big stacks
     # temporary fix
@@ -267,9 +295,11 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
                 is_stack=is_stack,
                 channel_to_allign=channel_to_allign,
                 keep_biggest_object=keep_biggest_object,
+                alignment_image_path=alignment_file,
+                alignment_channel=alignment_channel,
             )
-            for source_file, mask_file, output_path in zip(
-                source_files, mask_files, output_files
+            for source_file, mask_file, alignment_file, output_path in zip(
+                source_files, mask_files, alignment_files, output_files
             )
         )
 

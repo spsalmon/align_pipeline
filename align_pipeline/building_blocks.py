@@ -46,6 +46,7 @@ OPTIONS_MAP = {
         "straightening_source",
         "straightening_masks",
         "keep_biggest_object",
+        "straightening_alignment",
     ],
     "morphology_computation": [
         "rerun_morphology_computation",
@@ -104,6 +105,7 @@ DEFAULT_OPTIONS = {
     "straightening": {
         "rerun_straightening": [False],
         "keep_biggest_object": [False],
+        "straightening_alignment": [None],
     },
     "morphology_computation": {
         "rerun_morphology_computation": [False],
@@ -458,6 +460,17 @@ class StraighteningBuildingBlock(BuildingBlock):
             "subdir",
             worker_module,
         )
+        alignment = self.block_config.get("straightening_alignment")
+        if alignment is not None and (
+            not isinstance(alignment, (list, tuple))
+            or len(alignment) != 2
+            or not isinstance(alignment[0], str)
+            or not (alignment[1] is None or isinstance(alignment[1], int))
+        ):
+            raise ValueError(
+                "straightening_alignment must be null or [column, channel] "
+                f"(e.g. ['raw', 1] or ['ch2_seg', null]), got {alignment}"
+            )
 
     def get_output_name(self, config, subdir):
         return get_output_name(
@@ -476,6 +489,9 @@ class StraighteningBuildingBlock(BuildingBlock):
             resolve_ref(block_config["straightening_source"][0], config),
             resolve_ref(block_config["straightening_masks"], config),
         ]
+        alignment = block_config.get("straightening_alignment")
+        if alignment is not None:
+            columns.append(resolve_ref(alignment[0], config))
 
         for column in columns:
             if column not in experiment_filemap.columns:
@@ -503,8 +519,12 @@ class StraighteningBuildingBlock(BuildingBlock):
 
         if len(input_files) != 0:
             input_files = [
-                {"source_image_path": input_source_image, "mask_path": input_mask}
-                for input_source_image, input_mask in input_files
+                {
+                    "source_image_path": files[0],
+                    "mask_path": files[1],
+                    "alignment_image_path": files[2] if len(files) > 2 else None,
+                }
+                for files in input_files
             ]
 
         return input_files, straightening_output_files

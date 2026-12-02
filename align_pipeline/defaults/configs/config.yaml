@@ -91,6 +91,9 @@ batch_size: [ 4 ]
 # straightening parameters
 straightening_source: [ [ "ch2_seg", null ], [ "ch1_seg", null ], [ "raw", [ 1 ] ], [ "raw", [ 0 ] ] ]
 straightening_masks: [ "ch2_seg", "ch1_seg", "ch2_seg", "ch1_seg" ]
+# optional, stacks only: image the planes are registered on, as [column, channel].
+# Blocks sharing a mask and alignment image produce outputs of the same shape.
+straightening_alignment: [ null ]
 
 # morphology computation parameters
 morphology_computation_masks: [ "ch2_seg_str", "ch1_seg_str" ]

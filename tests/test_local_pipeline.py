@@ -252,6 +252,51 @@ def test_parse_building_blocks_broadcast_and_select():
     assert blocks[2]["morphological_features"] == ["volume", "length", "area"]
 
 
+def test_straightening_alignment_adds_alignment_image(tmp_path):
+    # straightening_alignment is optional; when set, each row also carries the
+    # image the stack planes are registered on, so a mask and a raw block can
+    # share the same warp.
+    import polars as pl
+
+    from align_pipeline.building_blocks import (
+        StraighteningBuildingBlock,
+        parse_building_blocks_config,
+    )
+
+    config = {
+        "building_blocks": ["straightening", "straightening"],
+        "straightening_source": [["raw", [0, 1]], ["ch2_seg", None]],
+        "straightening_masks": ["ch2_seg"],
+        "straightening_alignment": [["raw", 1]],
+    }
+    blocks = parse_building_blocks_config(config)
+    assert blocks[0]["straightening_alignment"] == blocks[1]["straightening_alignment"]
+    del config["straightening_alignment"]
+    unaligned = parse_building_blocks_config(config)
+    assert unaligned[1]["straightening_alignment"] is None
+
+    filemap = pl.DataFrame(
+        {
+            "Time": [0],
+            "Point": [0],
+            "raw": [str(tmp_path / "raw" / "img.tiff")],
+            "analysis/ch2_seg": [str(tmp_path / "ch2_seg" / "img.tiff")],
+        }
+    )
+    run_config = {"raw_dir_name": "raw", "analysis_dir_name": "analysis"}
+    block = StraighteningBuildingBlock(blocks[1])
+    inputs, _ = block.get_input_and_output_files(run_config, filemap, str(tmp_path))
+    assert inputs[0]["mask_path"] == inputs[0]["source_image_path"]
+    assert inputs[0]["alignment_image_path"] == str(tmp_path / "raw" / "img.tiff")
+
+    block = StraighteningBuildingBlock(unaligned[1])
+    inputs, _ = block.get_input_and_output_files(run_config, filemap, str(tmp_path))
+    assert inputs[0]["alignment_image_path"] is None
+
+    with pytest.raises(ValueError, match="straightening_alignment"):
+        StraighteningBuildingBlock(unaligned[1] | {"straightening_alignment": "raw"})
+
+
 def test_parse_quality_control_pixelsize():
     # QC reads the same pixelsize as morphology, and it is optional for QC.
     from align_pipeline.building_blocks import parse_building_blocks_config
