@@ -120,8 +120,9 @@ def straighten_and_save(
                 image = image["straighten"]
 
             straightened_image = np.zeros_like(image).astype(np.uint8)
-            # # add empty channel dimension if is_stack is True
-            if is_stack:
+            # single-channel stacks are ZYX, add the C axis so it is written as ZCYX;
+            # multichannel stacks are already ZCYX
+            if is_stack and straightened_image.ndim == 3:
                 straightened_image = straightened_image[:, np.newaxis, ...]
     except Exception:
         n_channels = len(source_image_channels) if source_image_channels else 1
