@@ -202,3 +202,7 @@ docs
 training/molt_detection/model_checkpoints/
 !align_pipeline/defaults/models/*/*.pkl
 .vscode/
+
+# custom workers are personal, only the example is tracked
+custom_workers/*
+!custom_workers/pumping_rate.py

@@ -1128,6 +1128,67 @@ def test_custom_block_with_no_return_type_runs_and_chains(tmp_path):
     assert "sentinel" not in header
 
 
+
+def _write_straightened_zstack(path, with_cuticle=True):
+    # (z, c, y, x) stack of a straightened worm: the cuticle edges are rows 10 and 30 of
+    # channel 0 and are sharpest in plane 2. Channel 1 encodes the plane index at the edges.
+    zstack = np.full((5, 2, 40, 30), 500, dtype=np.uint16)
+    if with_cuticle:
+        for z in range(zstack.shape[0]):
+            zstack[z, 0, 20, :] = 1000
+            zstack[z, 0, [10, 30], :] = 5000 if z == 2 else 3000
+            zstack[z, 1, [10, 30], :] = 100 * (z + 1) + 7
+    tifffile.imwrite(str(path), zstack, photometric="minisblack")
+
+
+_CUTICLE_WORKER = os.path.join(REPO_ROOT, "custom_workers", "cuticle_fluorescence.py")
+
+
+@pytest.mark.skipif(
+    not os.path.exists(_CUTICLE_WORKER),
+    reason="custom_workers/cuticle_fluorescence.py is a local, untracked worker",
+)
+def test_custom_cuticle_fluorescence_worker(tmp_path):
+    # The cuticle fluorescence custom worker runs as a "csv" custom block and its
+    # results are merged into the filemap.
+    config_path = _build_experiment(
+        tmp_path,
+        extra_config={
+            "building_blocks": ["custom"],
+            "custom_script_path": [_CUTICLE_WORKER],
+            "custom_script_name": ["cuticle_fluo"],
+            "custom_script_return_type": ["csv"],
+            "custom_script_parameters": [
+                [
+                    "--input_column raw",
+                    "--measurement_channel 1",
+                    "--detection_channel 0",
+                    "--peak_height 2000",
+                    "--peak_distance 10",
+                ]
+            ],
+        },
+    )
+    raw_dir = tmp_path / "exp" / "raw"
+    _write_straightened_zstack(raw_dir / "Time000000_Point000000_synthetic.tiff")
+    _write_straightened_zstack(
+        raw_dir / "Time000001_Point000000_synthetic.tiff", with_cuticle=False
+    )
+
+    result = _run_pipeline(config_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+
+    with open(tmp_path / "exp" / "analysis" / "report" / "analysis_filemap.csv") as f:
+        rows = {int(r["Time"]): r for r in csv.DictReader(f)}
+
+    # best plane is 2, where channel 1 is 307 at the cuticle edges
+    assert int(rows[0]["cuticle_fluo_best_plane"]) == 2
+    assert float(rows[0]["cuticle_fluo"]) == 307
+    assert float(rows[0]["cuticle_fluo_ratio"]) == 5
+    # no cuticle detected: the row is kept, without values
+    assert rows[1]["cuticle_fluo"] == ""
+
+
 # ---- Rerun mode ----
 
 
