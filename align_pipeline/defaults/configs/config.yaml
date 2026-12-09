@@ -94,6 +94,9 @@ straightening_masks: [ "ch2_seg", "ch1_seg", "ch2_seg", "ch1_seg" ]
 # optional, stacks only: image the planes are registered on, as [column, channel].
 # Blocks sharing a mask and alignment image produce outputs of the same shape.
 straightening_alignment: [ null ]
+# optional: keep the computed warpers in <mask_dir>_warpers.pkl (one file per mask
+# directory) and reuse them in later blocks/runs with the same mask and alignment image.
+cache_warper: [ False ]
 
 # morphology computation parameters
 morphology_computation_masks: [ "ch2_seg_str", "ch1_seg_str" ]

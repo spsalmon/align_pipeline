@@ -47,6 +47,7 @@ OPTIONS_MAP = {
         "straightening_masks",
         "keep_biggest_object",
         "straightening_alignment",
+        "cache_warper",
     ],
     "morphology_computation": [
         "rerun_morphology_computation",
@@ -106,6 +107,7 @@ DEFAULT_OPTIONS = {
         "rerun_straightening": [False],
         "keep_biggest_object": [False],
         "straightening_alignment": [None],
+        "cache_warper": [False],
     },
     "morphology_computation": {
         "rerun_morphology_computation": [False],
