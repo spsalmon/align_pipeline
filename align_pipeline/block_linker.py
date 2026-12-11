@@ -6,6 +6,8 @@ job script appends a call to this module, so the chain self-propagates.
 
 import argparse
 import os
+import sys
+import traceback
 
 import polars as pl
 from align_toolbox.foundation.file_handling import (
@@ -119,60 +121,121 @@ def main():
     progress_tracker["current_block_index"] += 1
     pickle_objects(temp_dir, {"path": "progress_tracker", "obj": progress_tracker})
 
+    # A block that fails here (bad input reference, unreadable filemap, ...)
+    # would otherwise leave combined logs and a backup refreshed only before the
+    # crash, so the run just stops with no reason anywhere easy to find.
+    try:
+        closing, pipeline_backup_dir, previous_config = _link(
+            result, current_block_index, building_blocks
+        )
+    except Exception as e:
+        _report_failure(temp_dir, e)
+        sys.exit(1)
+
+    # Refresh the combined logs last, once the block above has been submitted, so
+    # they hold everything written up to this link. Sync again to carry them (and
+    # the filemap updated above) into the backup.
+    concatenate_sbatch_logs(temp_dir, closing)
+    if current_block_index > 0:
+        sync_backup_folder(temp_dir, pipeline_backup_dir)
+
+    # On successful completion, optionally reclaim this run's scratch. Runs after
+    # the backup sync above, so nothing durable is lost.
+    finished = current_block_index >= len(building_blocks)
+    if finished and previous_config.get("cleanup_on_success", False):
+        cleanup_run(temp_dir)
+
+
+class _BlockFailure(Exception):
+    # Carries which block the error belongs to and where its backup lives.
+    def __init__(self, label, backup_dir, cause):
+        super().__init__(str(cause))
+        self.label = label
+        self.backup_dir = backup_dir
+        self.cause = cause
+
+
+def _report_failure(temp_dir, error):
+    label = getattr(error, "label", None) or "?"
+    cause = getattr(error, "cause", error)
+    message = f"PIPELINE FAILED at block {label}: {type(cause).__name__}: {cause}"
+    # Traceback for debugging, then one line that says what happened, on both
+    # streams so it is found whichever log is opened.
+    traceback.print_exception(type(cause), cause, cause.__traceback__)
+    print(f"### {message} ###", file=sys.stderr, flush=True)
+    print(f"### {message} ###", flush=True)
+    concatenate_sbatch_logs(temp_dir, message)
+    backup_dir = getattr(error, "backup_dir", None)
+    if backup_dir:
+        try:
+            sync_backup_folder(temp_dir, backup_dir)
+        except Exception as sync_error:
+            print(f"Warning: could not sync the backup: {sync_error}", flush=True)
+
+
+def _link(result, current_block_index, building_blocks):
+    # Record the previous block's result, then start the current one. Errors are
+    # tagged with the block they belong to, so the failure report can name it.
+    previous_config = None
+    pipeline_backup_dir = None
     # Update experiment_filemap with previous block's result
     if current_block_index > 0:
+        previous_label = block_label(building_blocks, current_block_index - 1)
         # The linker runs right after the block it follows, so this is where a
         # block's completion is reported.
-        print(
-            f"### Finished block {block_label(building_blocks, current_block_index - 1)} ###",
-            flush=True,
-        )
+        print(f"### Finished block {previous_label} ###", flush=True)
         previous = building_blocks[current_block_index - 1]
         previous_block, previous_subdir, previous_config = (
             previous["block"],
             previous["subdir"],
             previous["config"],
         )
-
-        time_regex = previous_config.get("time_regex", r"Time(\d+)")
-        point_regex = previous_config.get("point_regex", r"Point(\d+)")
-
-        report_subdir = previous_config["report_subdir"]
         pipeline_backup_dir = previous_config["pipeline_backup_dir"]
+        try:
+            time_regex = previous_config.get("time_regex", r"Time(\d+)")
+            point_regex = previous_config.get("point_regex", r"Point(\d+)")
+            report_subdir = previous_config["report_subdir"]
 
-        # Sync backup folder
-        sync_backup_folder(previous_config["temp_dir"], pipeline_backup_dir)
+            # Sync backup folder
+            sync_backup_folder(previous_config["temp_dir"], pipeline_backup_dir)
 
-        # Load experiment filemap
-        experiment_filemap = read_filemap(previous_config["filemap_path"])
+            # Load experiment filemap
+            experiment_filemap = read_filemap(previous_config["filemap_path"])
 
-        experiment_filemap = update_experiment_filemap(
-            experiment_filemap,
-            previous_config,
-            result,
-            previous_block,
-            previous_subdir,
-            report_subdir,
-            time_regex,
-            point_regex,
-        )
+            experiment_filemap = update_experiment_filemap(
+                experiment_filemap,
+                previous_config,
+                result,
+                previous_block,
+                previous_subdir,
+                report_subdir,
+                time_regex,
+                point_regex,
+            )
+        except Exception as e:
+            raise _BlockFailure(
+                f"{previous_label} (recording its results)", pipeline_backup_dir, e
+            ) from e
 
     # Run current block if available
     if current_block_index < len(building_blocks):
+        current_label = block_label(building_blocks, current_block_index)
         current = building_blocks[current_block_index]
         current_building_block, current_subdir, current_config = (
             current["block"],
             current["subdir"],
             current["config"],
         )
-        experiment_filemap = read_filemap(current_config["filemap_path"])
-        print(
-            f"### Starting block {block_label(building_blocks, current_block_index)} ###"
-        )
-        print(f"Running {current_building_block} ...", flush=True)
-        result = current_building_block.run(
-            experiment_filemap, current_config, subdir=current_subdir
-        )
+        backup_dir = pipeline_backup_dir or current_config.get("pipeline_backup_dir")
+        try:
+            experiment_filemap = read_filemap(current_config["filemap_path"])
+            print(f"### Starting block {current_label} ###")
+            print(f"Running {current_building_block} ...", flush=True)
+            current_building_block.run(
+                experiment_filemap, current_config, subdir=current_subdir
+            )
+        except Exception as e:
+            raise _BlockFailure(current_label, backup_dir, e) from e
         # The count of finished blocks doubles as a progress marker while the
         # combined log is only a snapshot of a run still going.
         closing = (
@@ -187,19 +250,7 @@ def main():
             f"PIPELINE FINISHED -- all {len(building_blocks)} blocks completed, "
             "the run reached its end"
         )
-
-    # Refresh the combined logs last, once the block above has been submitted, so
-    # they hold everything written up to this link. Sync again to carry them (and
-    # the filemap updated above) into the backup.
-    concatenate_sbatch_logs(temp_dir, closing)
-    if current_block_index > 0:
-        sync_backup_folder(temp_dir, pipeline_backup_dir)
-
-    # On successful completion, optionally reclaim this run's scratch. Runs after
-    # the backup sync above, so nothing durable is lost.
-    finished = current_block_index >= len(building_blocks)
-    if finished and previous_config.get("cleanup_on_success", False):
-        cleanup_run(temp_dir)
+    return closing, pipeline_backup_dir, previous_config
 
 
 if __name__ == "__main__":

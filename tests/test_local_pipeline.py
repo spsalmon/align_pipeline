@@ -860,6 +860,52 @@ def test_concatenate_sbatch_logs_without_logs(tmp_path):
     assert list(tmp_path.glob("pipeline-*")) == []
 
 
+def test_block_linker_reports_failing_block(tmp_path, monkeypatch, capsys):
+    # A block that cannot start (e.g. its input folder was never produced) must
+    # name itself and the cause in the combined log and the backup, which are
+    # otherwise refreshed only before the crash and never show the error.
+    import types
+
+    from align_pipeline import block_linker
+
+    temp_dir = tmp_path / "pipeline_4242"
+    (temp_dir / "pickles").mkdir(parents=True)
+    (temp_dir / "sbatch_output").mkdir()
+    (temp_dir / "sbatch_output" / "straightening-1.out").write_text("ok\n")
+    backup_dir = tmp_path / "backup"
+
+    def broken_run(*args, **kwargs):
+        raise ValueError("Column analysis/ch1_seg not found in experiment filemap")
+
+    block = types.SimpleNamespace(name="straightening", run=broken_run)
+    config = {
+        "filemap_path": str(tmp_path / "filemap.csv"),
+        "pipeline_backup_dir": str(backup_dir),
+    }
+    tracker = {
+        "current_block_index": 0,
+        "building_blocks": [{"block": block, "subdir": None, "config": config}],
+    }
+    monkeypatch.setattr(block_linker, "load_pickles", lambda path: [tracker])
+    monkeypatch.setattr(block_linker, "pickle_objects", lambda *a, **k: None)
+    monkeypatch.setattr(block_linker, "read_filemap", lambda path: None)
+    monkeypatch.setattr(sys, "argv", ["block_linker", "--temp_dir", str(temp_dir)])
+
+    with pytest.raises(SystemExit) as excinfo:
+        block_linker.main()
+    assert excinfo.value.code == 1
+
+    expected = "PIPELINE FAILED at block 1/1 straightening"
+    captured = capsys.readouterr()
+    assert expected in captured.err
+    assert "ch1_seg not found" in captured.err
+    combined = (temp_dir / "pipeline-4242.out").read_text()
+    assert combined.rstrip().endswith("=====")
+    assert expected in combined.splitlines()[-1]
+    assert "ch1_seg not found" in combined.splitlines()[-1]
+    assert expected in (backup_dir / "pipeline-4242.out").read_text()
+
+
 # ---- End-to-end local pipeline ----
 
 
@@ -1126,7 +1172,6 @@ def test_custom_block_with_no_return_type_runs_and_chains(tmp_path):
     with open(tmp_path / "exp" / "analysis" / "report" / "analysis_filemap.csv") as f:
         header = f.readline()
     assert "sentinel" not in header
-
 
 
 def _write_straightened_zstack(path, with_cuticle=True):
