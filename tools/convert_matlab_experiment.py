@@ -4,12 +4,17 @@ from pathlib import Path
 
 import numpy as np
 import pandas as pd
+import polars as pl
 import scipy.io as sio
-from align_toolbox.foundation.file_handling import add_dir_to_experiment_filemap
+from align_toolbox.foundation.file_handling import (
+    add_dir_to_experiment_filemap,
+    write_filemap,
+)
 
 sys.path.append(str(Path(__file__).parent.parent))
 from align_pipeline.utils import (  # noqa: E402
-    get_experiment_time_from_filemap_parallel,
+    get_experiment_time_from_filemap,
+    remove_acquisition_dates_checkpoint,
 )
 
 KEY_CONVERSION_MAP = {
@@ -121,6 +126,9 @@ def convert_matlab_experiment(
     # remove duplicate columns
     df = df.loc[:, ~df.columns.duplicated()]
 
+    # the filemap functions work on polars dataframes
+    df = pl.from_pandas(df)
+
     # add the raw data to the experiment filemap
     if add_raw:
         df = add_dir_to_experiment_filemap(
@@ -136,45 +144,49 @@ def convert_matlab_experiment(
 
     # save the dataframe to a csv file
     save_path = os.path.join(matlab_report_dir, "analysis_filemap.csv")
-    df.to_csv(save_path, index=False)
+    write_filemap(df, save_path)
 
     return df, save_path
 
 
-experiment_dir = "/mnt/towbin.data/shared/igheor/20230914_Ti2_10x_vhp-1_338_344_186_160_20230914_172832_008"
-matlab_report_dir = os.path.join(experiment_dir, "analysis/report/")
-old_matlab_report_files = [
-    "ch1_il_strS_cor_sec2_validlength.mat",
-    "ch2_sobel_str_molts_nw_cor_sec2_validlength.mat",
-]
-old_matlab_report_files = [
-    os.path.join(matlab_report_dir, f) for f in old_matlab_report_files
-]
-better_column_names = ["ch1_seg_str", "ch2_seg_str"]
+if __name__ == "__main__":
+    experiment_dir = "/mnt/towbin.data/shared/igheor/20230914_Ti2_10x_vhp-1_338_344_186_160_20230914_172832_008"
+    matlab_report_dir = os.path.join(experiment_dir, "analysis/report/")
+    old_matlab_report_files = [
+        "ch1_il_strS_cor_sec2_validlength.mat",
+        "ch2_sobel_str_molts_nw_cor_sec2_validlength.mat",
+    ]
+    old_matlab_report_files = [
+        os.path.join(matlab_report_dir, f) for f in old_matlab_report_files
+    ]
+    better_column_names = ["ch1_seg_str", "ch2_seg_str"]
 
-extract_experiment_time = False
-add_raw = False
-analysis_to_add = None
+    # reads the raw images, so it needs add_raw = True
+    extract_experiment_time = False
+    add_raw = False
+    analysis_to_add = None
 
-# analysis_to_add = {
-#     'ch1_il' : 'ch1_seg',
-#     'ch2_sobel' : 'ch2_seg',
-#     # 'ch1_il_strS' : 'ch1_seg_str',
-#     # 'ch2_sobel_str' : 'ch2_seg_str',
-# }
+    # analysis_to_add = {
+    #     'ch1_il' : 'ch1_seg',
+    #     'ch2_sobel' : 'ch2_seg',
+    #     # 'ch1_il_strS' : 'ch1_seg_str',
+    #     # 'ch2_sobel_str' : 'ch2_seg_str',
+    # }
 
-experiment_filemap, experiment_filemap_path = convert_matlab_experiment(
-    experiment_dir,
-    matlab_report_dir,
-    old_matlab_report_files,
-    better_column_names,
-    add_raw=add_raw,
-    analysis_to_add=analysis_to_add,
-)
-
-# remove duplicate columns that have the same name and the same values
-if "ExperimentTime" not in experiment_filemap.columns and extract_experiment_time:
-    experiment_filemap["ExperimentTime"] = get_experiment_time_from_filemap_parallel(
-        experiment_filemap
+    experiment_filemap, experiment_filemap_path = convert_matlab_experiment(
+        experiment_dir,
+        matlab_report_dir,
+        old_matlab_report_files,
+        better_column_names,
+        add_raw=add_raw,
+        analysis_to_add=analysis_to_add,
     )
-    experiment_filemap.to_csv(experiment_filemap_path, index=False)
+
+    if "ExperimentTime" not in experiment_filemap.columns and extract_experiment_time:
+        config = {"raw_dir_name": "raw", "report_subdir": matlab_report_dir}
+        experiment_time = get_experiment_time_from_filemap(experiment_filemap, config)
+        experiment_filemap = experiment_filemap.with_columns(
+            pl.Series("ExperimentTime", experiment_time)
+        )
+        write_filemap(experiment_filemap, experiment_filemap_path)
+        remove_acquisition_dates_checkpoint(config)

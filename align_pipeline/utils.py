@@ -400,6 +400,13 @@ def get_acquisition_dates_checkpoint_path(config):
     return os.path.join(report_subdir, "acquisition_dates_partial.parquet")
 
 
+def remove_acquisition_dates_checkpoint(config):
+    """Drop the partial dates, once ExperimentTime is saved in the filemap."""
+    checkpoint_path = get_acquisition_dates_checkpoint_path(config)
+    if checkpoint_path is not None and os.path.exists(checkpoint_path):
+        os.remove(checkpoint_path)
+
+
 def _read_acquisition_dates_checkpoint(checkpoint_path):
     if checkpoint_path is None or not os.path.exists(checkpoint_path):
         return {}
