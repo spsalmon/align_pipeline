@@ -26,6 +26,7 @@ OPTIONS_MAP = {
         "scale_factor",
         "activation_layer",
         "batch_size",
+        "cellpose_stitch_3D",
     ],
     "straightening": [
         "rerun_straightening",
@@ -88,6 +89,7 @@ DEFAULT_OPTIONS = {
         "model_path": [None],
         "batch_size": [1],
         "scale_factor": [1.0],
+        "cellpose_stitch_3D": [True],
     },
     "straightening": {
         "rerun_straightening": [False],
@@ -176,6 +178,10 @@ PATH_OPTIONS = (
     "molt_detection_model_path",
     "custom_script_path",
 )
+
+# Names cellpose accepts as model_path besides a file. It silently falls back to
+# its default model on any other name.
+CELLPOSE_MODELS = ("cpsam_v2", "cpsam", "cpdino", "cpdino-vitb")
 
 
 def fill_global_defaults(config):

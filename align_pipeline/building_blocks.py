@@ -12,6 +12,7 @@ from align_toolbox.foundation.file_handling import add_dir_to_experiment_filemap
 
 from align_pipeline.options import (
     ALL_OPTION_KEYS,
+    CELLPOSE_MODELS,
     DEFAULT_OPTIONS,
     GLOBAL_CONFIG_KEYS,
     OPTIONS_MAP,
@@ -677,11 +678,14 @@ def validate_config(config):
     experiment_dir = config.get("experiment_dir")
     if isinstance(experiment_dir, str) and not os.path.isdir(experiment_dir):
         errors.append(f"'experiment_dir' does not exist: {experiment_dir}")
+    uses_cellpose = "cellpose" in (config.get("segmentation_method") or [])
     for option in PATH_OPTIONS:
         values = config.get(option)
         if not isinstance(values, list):
             continue
         for value in values:
+            if option == "model_path" and uses_cellpose and value in CELLPOSE_MODELS:
+                continue
             if isinstance(value, str) and not os.path.isfile(value):
                 errors.append(f"'{option}' file does not exist: {value}")
 

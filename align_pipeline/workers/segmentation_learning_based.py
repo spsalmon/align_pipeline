@@ -27,18 +27,35 @@ from align_pipeline import utils
 logging.basicConfig(level=logging.INFO)
 
 
-def prefetch_images_cellpose(raw_paths, channel, prefetch=8):
+def prefetch_images_cellpose(input_files, output_files, channels, prefetch=8):
+    """Read images in a background thread, yielding (image, output_path) with the
+    channels last. Unreadable images are logged and skipped."""
     q = Queue(maxsize=prefetch)
 
     def producer():
-        for raw_path in raw_paths:
-            raw = image_handling.read_tiff_file(raw_path, channels_to_keep=[channel])
-            raw = np.expand_dims(raw, axis=-1)
-            q.put((raw_path, raw))
-        q.put(None)
+        try:
+            for input_file, output_path in zip(input_files, output_files):
+                try:
+                    image = image_handling.read_tiff_file(
+                        input_file[0], channels_to_keep=channels
+                    )
+                except ValueError as e:
+                    logging.error(f"Skipping unreadable image: {e}")
+                    continue
+                if channels and len(channels) > 1:
+                    image = np.moveaxis(image, -3, -1)
+                else:
+                    image = image[..., np.newaxis]
+                q.put((image, output_path))
+            q.put(None)
+        except Exception as e:
+            # Raised by the consumer, which would otherwise wait forever.
+            q.put(e)
 
     Thread(target=producer, daemon=True).start()
     while (item := q.get()) is not None:
+        if isinstance(item, Exception):
+            raise item
         yield item
 
 
@@ -278,27 +295,32 @@ def cellpose_segmentation(
     segmentation_channels,
     z_dim,
     t_dim,
-    stitch_3D=True,
+    is_stack=False,
 ):
     # Imported here so cellpose is only required when this method is used.
     from cellpose import models
 
-    gpu = torch.cuda.is_available()
-    batch_size = block_config["batch_size"]
-    model = models.CellposeModel(gpu=gpu, pretrained_model=block_config["model_path"])
-    for (_, image), output_path in zip(
-        prefetch_images_cellpose(input_files, channel=segmentation_channels),
-        output_files,
+    model = models.CellposeModel(
+        gpu=torch.cuda.is_available(), pretrained_model=block_config["model_path"]
+    )
+    # Cellpose only accepts a z_axis when stitching, and requires it then.
+    stitch = is_stack and block_config["cellpose_stitch_3D"]
+    for image, output_path in prefetch_images_cellpose(
+        input_files, output_files, segmentation_channels
     ):
         masks, _, _ = model.eval(
             image,
-            z_axis=(0 if z_dim > 1 else None),
             channel_axis=-1,
-            do_3D=False,
-            batch_size=batch_size,
-            stitch_threshold=(0.25 if stitch_3D else 0.0),
+            z_axis=0 if stitch else None,
+            stitch_threshold=0.25 if stitch else 0.0,
+            batch_size=block_config["batch_size"],
         )
-        save_prediction(masks.astype(np.uint16), output_path, z_dim=z_dim, t_dim=t_dim)
+        save_prediction(
+            masks.astype(np.uint16),
+            output_path,
+            z_dim=z_dim if is_stack else None,
+            t_dim=t_dim if is_stack else None,
+        )
 
 
 def main(input_pickle, output_pickle, block_config, n_jobs):
@@ -338,7 +360,6 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
             input_files,
             output_files,
             segmentation_channels,
-            n_jobs,
             z_dim,
             t_dim,
             is_stack,
