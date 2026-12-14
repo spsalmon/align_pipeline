@@ -43,6 +43,13 @@ def get_args() -> argparse.Namespace:
         required=True,
         help="Path to the output directory",
     )
+    parser.add_argument(
+        "--njobs",
+        dest="njobs",
+        type=int,
+        default=4,
+        help="Number of parallel jobs to run. Kept low by default to avoid saturating shared storage (-1 uses all available cores)",
+    )
 
     # Parse the arguments and return the resulting namespace object
     return parser.parse_args()
@@ -169,7 +176,7 @@ def process_point(
         print(f"Error processing point {point_list}: {e}")
 
 
-def process_directory(dir_path, output_dir, time, overwrite=False):
+def process_directory(dir_path, output_dir, time, overwrite=False, n_jobs=4):
     print(f"Processing directory: {dir_path}")
 
     fluorescence_pattern = re.compile(r"(\d+)_\d+_\d+_\d+_Fluorescence_(\d+)_nm_Ex")
@@ -179,7 +186,7 @@ def process_directory(dir_path, output_dir, time, overwrite=False):
     point_lists = list(point_groups.values())
 
     # Parallel processing
-    with parallel_config(backend="loky", n_jobs=-1):
+    with parallel_config(backend="loky", n_jobs=n_jobs):
         Parallel()(
             delayed(process_point)(
                 point_list,
@@ -193,13 +200,13 @@ def process_directory(dir_path, output_dir, time, overwrite=False):
         )
 
 
-def merge_and_rename_images(source_dir, output_dir, overwrite=False):
+def merge_and_rename_images(source_dir, output_dir, overwrite=False, n_jobs=4):
     os.makedirs(output_dir, exist_ok=True)
 
     for dir_name in sorted(os.listdir(source_dir)):
         dir_path = os.path.join(source_dir, dir_name)
         if os.path.isdir(dir_path) and dir_name.isdigit():
-            process_directory(dir_path, output_dir, dir_name, overwrite)
+            process_directory(dir_path, output_dir, dir_name, overwrite, n_jobs)
 
 
 if __name__ == "__main__":
@@ -209,4 +216,4 @@ if __name__ == "__main__":
 
     overwrite = False
 
-    merge_and_rename_images(input_dir, output_dir, overwrite)
+    merge_and_rename_images(input_dir, output_dir, overwrite, args.njobs)

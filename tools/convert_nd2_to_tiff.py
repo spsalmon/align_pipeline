@@ -44,8 +44,8 @@ def get_args() -> argparse.Namespace:
         "--njobs",
         dest="njobs",
         type=int,
-        default=-1,
-        help="Number of parallel jobs to run (default: -1, which uses all available cores)",
+        default=4,
+        help="Number of parallel jobs to run. Kept low by default to avoid saturating shared storage (-1 uses all available cores)",
     )
 
     # Parse the arguments and return the resulting namespace object

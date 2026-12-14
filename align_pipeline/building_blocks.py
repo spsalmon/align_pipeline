@@ -154,6 +154,7 @@ GLOBAL_CONFIG_KEYS = frozenset(
         "cleanup_on_success",
         "report_format",
         "get_experiment_time",
+        "experiment_time_n_jobs",
         "overwrite_annotated_filemap",
         "rerun_mode",
         "rerun_max_time_after_m4",

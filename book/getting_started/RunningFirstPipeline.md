@@ -47,6 +47,7 @@ raw_dir_name: "raw"
 report_format: "parquet"
 pixelsize: [ 0.65 ]
 get_experiment_time: True
+experiment_time_n_jobs: 4
 time_regex: 'Time(\d+)'
 point_regex: 'Point(\d+)'
 ```
@@ -62,6 +63,8 @@ point_regex: 'Point(\d+)'
   camera and objective).
 - **get_experiment_time**: if True, the actual acquisition time of each image is
   extracted from the metadata. This takes a while but is very useful downstream.
+- **experiment_time_n_jobs**: how many files are read in parallel during that
+  extraction. Keep it low on a cluster, to avoid saturating the shared storage.
 - **time_regex** / **point_regex**: the regular expressions used to extract the
   time and point indices from the file names. The defaults work for names like
   `TimeX_PointY_(...).tiff`. The part in brackets is what gets extracted.

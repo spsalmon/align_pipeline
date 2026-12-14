@@ -387,9 +387,78 @@ def filter_rerun_rows(experiment_filemap, config):
     return experiment_filemap.join(skip_rows, on=["Time", "Point"], how="anti")
 
 
+# Number of files read between two saves of the acquisition dates.
+ACQUISITION_DATE_BATCH_SIZE = 1000
+
+
+def get_acquisition_dates_checkpoint_path(config):
+    """Where the dates read so far are kept while ExperimentTime is extracted, or
+    None when the config has no report_subdir."""
+    report_subdir = config.get("report_subdir")
+    if report_subdir is None:
+        return None
+    return os.path.join(report_subdir, "acquisition_dates_partial.parquet")
+
+
+def _read_acquisition_dates_checkpoint(checkpoint_path):
+    if checkpoint_path is None or not os.path.exists(checkpoint_path):
+        return {}
+    try:
+        checkpoint = pl.read_parquet(checkpoint_path)
+        dates = dict(zip(checkpoint["path"].to_list(), checkpoint["date"].to_list()))
+    except Exception as e:
+        print(f"Warning: ignoring unreadable checkpoint {checkpoint_path}: {e}")
+        return {}
+    print(f"### Resuming from {len(dates)} acquisition date(s) already extracted ###")
+    return dates
+
+
+def _write_acquisition_dates_checkpoint(dates, checkpoint_path):
+    # Write then rename, so a job killed mid-write cannot corrupt the checkpoint.
+    tmp_path = f"{checkpoint_path}.{os.getpid()}.tmp"
+    pl.DataFrame(
+        {"path": list(dates.keys()), "date": list(dates.values())},
+        schema={"path": pl.String, "date": pl.Datetime},
+    ).write_parquet(tmp_path)
+    os.replace(tmp_path, checkpoint_path)
+
+
+def get_acquisition_dates(raw_files, n_jobs, checkpoint_path=None):
+    """Read the acquisition date of every raw file (naive UTC, None if missing or
+    unreadable), saving progress to checkpoint_path after each batch. Dates already
+    in the checkpoint are not read again; unreadable files are retried."""
+    dates = _read_acquisition_dates_checkpoint(checkpoint_path)
+    # Time points missing on disk have a null path in the filemap.
+    to_read = [raw for raw in dict.fromkeys(raw_files) if raw and raw not in dates]
+
+    with parallel_config(backend="multiprocessing", n_jobs=n_jobs):
+        with Parallel() as parallel:
+            for start in range(0, len(to_read), ACQUISITION_DATE_BATCH_SIZE):
+                batch = to_read[start : start + ACQUISITION_DATE_BATCH_SIZE]
+                batch_dates = pl.Series(
+                    parallel(delayed(get_acquisition_date)(raw) for raw in batch),
+                    dtype=pl.Datetime,
+                ).dt.replace_time_zone(None)
+                dates.update(
+                    (raw, date)
+                    for raw, date in zip(batch, batch_dates.to_list())
+                    if date is not None
+                )
+                if checkpoint_path is not None:
+                    _write_acquisition_dates_checkpoint(dates, checkpoint_path)
+                print(
+                    f"### Acquisition dates: {start + len(batch)}/{len(to_read)} files read ###",
+                    flush=True,
+                )
+
+    return [dates.get(raw) for raw in raw_files]
+
+
 def get_experiment_time_from_filemap(experiment_filemap, config, recompute=False):
     experiment_filemap = experiment_filemap.clone()
     raw_dir_name = config.get("raw_dir_name", "raw")
+    # Low on purpose: this is almost pure IO, more workers can saturate the storage.
+    n_jobs = config.get("experiment_time_n_jobs", 4)
 
     # When recompute=False, skip rows that already have a valid ExperimentTime.
     # Only process reference rows (global min Time from existing data, needed to
@@ -444,10 +513,11 @@ def get_experiment_time_from_filemap(experiment_filemap, config, recompute=False
 
     raw_files = experiment_filemap.select(pl.col(raw_dir_name)).to_series().to_list()
 
-    with parallel_config(backend="multiprocessing", n_jobs=-1):
-        date_result = Parallel()(
-            delayed(get_acquisition_date)(raw) for raw in raw_files
-        )
+    date_result = get_acquisition_dates(
+        raw_files,
+        n_jobs=n_jobs,
+        checkpoint_path=get_acquisition_dates_checkpoint_path(config),
+    )
 
     experiment_filemap = experiment_filemap.with_columns(
         pl.Series("date", date_result, dtype=pl.Datetime)

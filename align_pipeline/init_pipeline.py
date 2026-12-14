@@ -22,6 +22,7 @@ from align_pipeline.building_blocks import (
 from align_pipeline.utils import (
     backup_run_config,
     block_label,
+    get_acquisition_dates_checkpoint_path,
     get_and_create_folders,
     get_experiment_subdirs,
     get_experiment_time_from_filemap,
@@ -194,6 +195,10 @@ def build_or_load_filemap(config):
                 ).alias("ExperimentTime")
             )
             write_filemap(experiment_filemap, filemap_path)
+            # The filemap now holds the result, the partial dates are obsolete.
+            checkpoint_path = get_acquisition_dates_checkpoint_path(config)
+            if os.path.exists(checkpoint_path):
+                os.remove(checkpoint_path)
         else:
             experiment_filemap = experiment_filemap.with_columns(
                 pl.lit(np.nan).alias("ExperimentTime")

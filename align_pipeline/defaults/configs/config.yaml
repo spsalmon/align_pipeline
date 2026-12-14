@@ -24,6 +24,9 @@ rerun_mode: False
 rerun_max_time_after_m4: null
 
 get_experiment_time: True
+# Files read in parallel when extracting the acquisition times. Independent of
+# n_jobs and kept low on purpose: more can saturate the shared storage.
+experiment_time_n_jobs: 4
 
 time_regex: 'Time(\d+)'
 point_regex: 'Point(\d+)'
