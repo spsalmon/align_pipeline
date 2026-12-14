@@ -8,7 +8,6 @@ import os
 
 import numpy as np
 import polars as pl
-import yaml
 from align_toolbox.foundation.file_handling import (
     get_dir_filemap,
     read_filemap,
@@ -26,7 +25,7 @@ from align_pipeline.utils import (
     get_experiment_subdirs,
     get_experiment_time_from_filemap,
     get_rerun_skip_rows,
-    merge_slurm_config,
+    load_config,
     pickle_objects,
     remove_acquisition_dates_checkpoint,
     save_version_control_info,
@@ -89,10 +88,10 @@ def build_or_load_filemap(config):
     report_format = config["report_format"]
     raw_subdir = config["raw_subdir"]
     raw_dir_name = config["raw_dir_name"]
-    time_regex = config.get("time_regex", r"Time(\d+)")
-    point_regex = config.get("point_regex", r"Point(\d+)")
-    extract_experiment_time = config.get("get_experiment_time", True)
-    overwrite_annotated = config.get("overwrite_annotated_filemap", False)
+    time_regex = config["time_regex"]
+    point_regex = config["point_regex"]
+    extract_experiment_time = config["get_experiment_time"]
+    overwrite_annotated = config["overwrite_annotated_filemap"]
 
     # if no filemap exists (in any supported format), create it from the raw directory
     base_filemap_path = find_existing_filemap(report_subdir, "analysis_filemap")
@@ -219,7 +218,8 @@ def load_rerun_skip_rows(config):
             f"was found in {report_subdir}"
         )
     skip_rows = get_rerun_skip_rows(
-        read_filemap(annotated_filemap_path), config.get("rerun_max_time_after_m4")
+        read_filemap(annotated_filemap_path),
+        config["rerun_max_time_after_m4"],
     )
     print(
         f"### Rerun mode: skipping {len(skip_rows)} frame(s) based on {annotated_filemap_path} ###"
@@ -256,14 +256,13 @@ def build_blocks_for_subdir(global_config, temp_dir_basename, temp_dir, subdir=N
     config["pipeline_backup_dir"] = pipeline_backup_dir
     config["temp_dir"] = temp_dir
 
-    report_format = config.get("report_format", "csv")
-    config["report_format"] = report_format
-
     sync_backup_folder(temp_dir, pipeline_backup_dir)
 
     # If construction of a filemap we created this run fails partway, drop it so
     # the next run rebuilds instead of reusing the partial one (regen gates on absence).
-    base_filemap_path = os.path.join(report_subdir, f"analysis_filemap.{report_format}")
+    base_filemap_path = os.path.join(
+        report_subdir, f"analysis_filemap.{config['report_format']}"
+    )
     already_existed = (
         find_existing_filemap(report_subdir, "analysis_filemap") is not None
     )
@@ -274,7 +273,7 @@ def build_blocks_for_subdir(global_config, temp_dir_basename, temp_dir, subdir=N
             os.remove(base_filemap_path)
         raise
 
-    if config.get("rerun_mode", False):
+    if config["rerun_mode"]:
         config["rerun_skip_rows"] = load_rerun_skip_rows(config)
 
     print("Building the config of the building blocks ...")
@@ -293,33 +292,18 @@ def build_blocks_for_subdir(global_config, temp_dir_basename, temp_dir, subdir=N
 def main(argv=None):
     args = get_args(argv)
     config_file = args.config
-    temp_dir = args.temp_dir
 
-    with open(config_file) as f:
-        global_config = yaml.load(f, Loader=yaml.FullLoader)
-
-    # A CLI experiment_dir overrides the one in the config.
-    if args.experiment_dir:
-        global_config["experiment_dir"] = os.path.abspath(args.experiment_dir)
-
-    # Pull SLURM resources in from their separate file (cluster backend only).
-    global_config = merge_slurm_config(global_config, config_file)
+    global_config = load_config(config_file, args.experiment_dir)
 
     # Fail fast on a bad config, before any run dir or job is created.
     validate_config(global_config)
 
-    # Temp files: --temp_dir, else a temp_dir config key, else ./temp_files in the
-    # working directory (transient, gitignored; matches the sbatch launcher).
-    if temp_dir:
-        temp_dir = os.path.abspath(temp_dir)
-    elif global_config.get("temp_dir"):
-        temp_dir = os.path.abspath(global_config["temp_dir"])
-    else:
-        temp_dir = os.path.abspath("temp_files")
+    # Transient and gitignored; --temp_dir overrides the config.
+    temp_dir = os.path.abspath(args.temp_dir or global_config["temp_dir"])
 
     # Each run gets its own subdirectory, so repeated runs never overwrite one
     # another's temp files or their backup.
-    temp_dir = setup_run_dir(temp_dir, global_config.get("backend", "slurm"))
+    temp_dir = setup_run_dir(temp_dir, global_config["backend"])
     temp_dir_basename = os.path.basename(temp_dir)
 
     # Snapshot the config(s) and version info into the run's temp dir (synced to

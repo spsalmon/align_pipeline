@@ -59,7 +59,7 @@ def mask_preprocessing(mask):
     return mask
 
 
-def image_preprocessing(image, keep_biggest_object=False):
+def image_preprocessing(image, keep_biggest_object):
     if isinstance(image, dict):
         for key in image:
             image[key] = image_preprocessing(image[key], keep_biggest_object)
@@ -82,9 +82,8 @@ def straighten_and_save(
     source_image_channels,
     mask_path,
     output_path,
+    keep_biggest_object,
     is_stack=False,
-    channel_to_allign=None,
-    keep_biggest_object=False,
     alignment_image_path=None,
     alignment_channel=None,
     cached_entry=None,
@@ -110,7 +109,6 @@ def straighten_and_save(
             source_image_channels,
             mask_path,
             is_stack,
-            channel_to_allign,
             alignment_image_path,
             alignment_channel,
         )
@@ -122,8 +120,10 @@ def straighten_and_save(
         if alignment_image_path == source_image_path and alignment_channel is not None:
             channel_to_allign = alignment_channel
             alignment_image_path = None
-        if channel_to_allign is None and source_image_channels is not None:
+        elif source_image_channels is not None:
             channel_to_allign = source_image_channels[0]
+        else:
+            channel_to_allign = None
 
         mask = image_handling.read_tiff_file(mask_path)
         mask = mask_preprocessing(mask)
@@ -226,7 +226,6 @@ def warper_cache_key(
     source_image_channels,
     mask_path,
     is_stack,
-    channel_to_allign,
     alignment_image_path,
     alignment_channel,
 ):
@@ -241,9 +240,10 @@ def warper_cache_key(
         return (mask_path, alignment_image_path, alignment_channel)
     if source_image_path == mask_path:
         return (mask_path, mask_path, None)
-    if channel_to_allign is None and source_image_channels is not None:
-        channel_to_allign = source_image_channels[0]
-    return (mask_path, source_image_path, channel_to_allign)
+    first_channel = (
+        source_image_channels[0] if source_image_channels is not None else None
+    )
+    return (mask_path, source_image_path, first_channel)
 
 
 def _file_signature(path):
@@ -410,16 +410,15 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
     assert not (
         t_dim > 1 and z_dim > 1
     ), "4D images with both time and z dimensions are not supported yet."
-    keep_biggest_object = block_config.get("keep_biggest_object", False)
-    channel_to_allign = block_config.get("channel_to_allign", None)
-    alignment = block_config.get("straightening_alignment")
+    keep_biggest_object = block_config["keep_biggest_object"]
+    alignment = block_config["straightening_alignment"]
     alignment_channel = alignment[1] if alignment is not None else None
 
     # allows us to request the same number of cores and not run into OOM issues when straightening big stacks
     # temporary fix
     n_jobs = n_jobs if not is_stack else n_jobs // 4
 
-    cache_warper = block_config.get("cache_warper", False)
+    cache_warper = block_config["cache_warper"]
     cache, cache_path, n_records = {}, None, 0
     if cache_warper:
         cache_path = warper_cache_path(mask_files[0])
@@ -434,7 +433,6 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
             block_config["straightening_source"][1],
             mask_file,
             is_stack,
-            channel_to_allign,
             alignment_file,
             alignment_channel,
         )
@@ -448,7 +446,6 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
                 mask_file,
                 output_path,
                 is_stack=is_stack,
-                channel_to_allign=channel_to_allign,
                 keep_biggest_object=keep_biggest_object,
                 alignment_image_path=alignment_file,
                 alignment_channel=alignment_channel,

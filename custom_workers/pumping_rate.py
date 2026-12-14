@@ -54,8 +54,8 @@ def process_movie(
     width,
     height,
     frame_rate,
-    time_regex=r"Time(\d+)",
-    point_regex=r"Point(\d+)",
+    time_regex,
+    point_regex,
 ):
 
     try:
@@ -131,8 +131,8 @@ def main():
     filemap = load_pickles(args.filemap)[0]
     config = load_pickles(args.config)[0]
 
-    time_regex = config.get("time_regex", r"Time(\d+)")
-    point_regex = config.get("point_regex", r"Point(\d+)")
+    time_regex = config["time_regex"]
+    point_regex = config["point_regex"]
 
     output = args.output
     input_column = args.input_column

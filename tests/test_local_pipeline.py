@@ -97,14 +97,18 @@ def _run_pipeline(config_path, extra_args=(), cwd=REPO_ROOT):
 def _valid_config(experiment_dir=REPO_ROOT):
     # A minimal config that validate_config accepts. experiment_dir defaults to
     # an existing directory so the path-existence check passes.
-    return {
-        "experiment_dir": experiment_dir,
-        "pixelsize": [0.65],
-        "building_blocks": ["segmentation", "morphology_computation"],
-        "segmentation_method": ["threshold"],
-        "segmentation_channels": [[0]],
-        "morphology_computation_masks": ["ch1_seg"],
-    }
+    from align_pipeline.options import fill_global_defaults
+
+    return fill_global_defaults(
+        {
+            "experiment_dir": experiment_dir,
+            "pixelsize": [0.65],
+            "building_blocks": ["segmentation", "morphology_computation"],
+            "segmentation_method": ["threshold"],
+            "segmentation_channels": [[0]],
+            "morphology_computation_masks": ["ch1_seg"],
+        }
+    )
 
 
 def test_validate_config_accepts_valid():
@@ -115,9 +119,10 @@ def test_validate_config_accepts_valid():
 
 def test_validate_config_missing_required_keys():
     from align_pipeline.building_blocks import validate_config
+    from align_pipeline.options import fill_global_defaults
 
     with pytest.raises(ValueError) as excinfo:
-        validate_config({})
+        validate_config(fill_global_defaults({}))
     message = str(excinfo.value)
     assert "experiment_dir" in message
     assert "building_blocks" in message
@@ -328,6 +333,53 @@ def test_qc_feature_pixelsize():
         get_feature_pixelsize(um_model, {"pixelsize": None})
 
 
+# ---- Option defaults ----
+
+
+def test_default_options_are_known_options():
+    from align_pipeline.options import DEFAULT_OPTIONS, OPTIONS_MAP
+
+    assert set(DEFAULT_OPTIONS) == set(OPTIONS_MAP) | {"global"}
+    for block, options in OPTIONS_MAP.items():
+        assert set(DEFAULT_OPTIONS[block]) <= set(options)
+        # One value, broadcast to every block of the type.
+        assert all(
+            isinstance(value, list) and len(value) == 1
+            for value in DEFAULT_OPTIONS[block].values()
+        )
+
+
+def test_fill_global_defaults():
+    from align_pipeline.options import fill_global_defaults
+
+    config = {"raw_dir_name": "raw2", "report_format": None, "sbatch_gpus": None}
+    filled = fill_global_defaults(config)
+    assert filled["raw_dir_name"] == "raw2"
+    assert filled["analysis_dir_name"] == "analysis"
+    assert filled["report_format"] == "csv"  # null means unset
+    assert filled["sbatch_gpus"] is None  # only global options are filled
+    assert "analysis_dir_name" not in config
+
+    # n_jobs, else the SLURM cpu request, else 1.
+    assert fill_global_defaults({"n_jobs": 3, "sbatch_cpus": 8})["n_jobs"] == 3
+    assert fill_global_defaults({"sbatch_cpus": 8})["n_jobs"] == 8
+    assert fill_global_defaults({})["n_jobs"] == 1
+
+
+def test_load_config_precedence(tmp_path):
+    # Main config, then SLURM file, then defaults.
+    from align_pipeline.utils import load_config
+
+    (tmp_path / "slurm.yaml").write_text("sbatch_cpus: 8\nsbatch_time: 1\n")
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text("slurm_config: slurm.yaml\nsbatch_time: 2\n")
+    config = load_config(config_path, experiment_dir="/exp")
+    assert config["sbatch_time"] == 2
+    assert config["n_jobs"] == 8
+    assert config["raw_dir_name"] == "raw"
+    assert config["experiment_dir"] == "/exp"
+
+
 # ---- Output naming ----
 
 
@@ -399,20 +451,20 @@ def test_resolve_ref():
     # carry a prefix; raw and absolute paths pass through.
     from align_pipeline.utils import resolve_ref
 
-    assert resolve_ref("ch2_seg", {}) == "analysis/ch2_seg"
-    assert resolve_ref("analysis/ch2_seg", {}) == "analysis/ch2_seg"
-    assert resolve_ref("raw", {}) == "raw"
-    # literal "raw" always resolves to the raw column, even when it is renamed
-    assert resolve_ref("raw", {"raw_dir_name": "raw_subset"}) == "raw_subset"
-    assert resolve_ref("raw_subset", {"raw_dir_name": "raw_subset"}) == "raw_subset"
-    # a renamed analysis_dir_name re-homes both forms to the new prefix
-    assert resolve_ref("ch2_seg", {"analysis_dir_name": "output"}) == "output/ch2_seg"
-    assert (
-        resolve_ref("analysis/ch2_seg", {"analysis_dir_name": "output"})
-        == "output/ch2_seg"
-    )
+    config = {"raw_dir_name": "raw", "analysis_dir_name": "analysis"}
+    assert resolve_ref("ch2_seg", config) == "analysis/ch2_seg"
+    assert resolve_ref("analysis/ch2_seg", config) == "analysis/ch2_seg"
+    assert resolve_ref("raw", config) == "raw"
     # absolute paths are left alone
-    assert resolve_ref("/mnt/data/ch2_seg", {}) == "/mnt/data/ch2_seg"
+    assert resolve_ref("/mnt/data/ch2_seg", config) == "/mnt/data/ch2_seg"
+
+    config = {"raw_dir_name": "raw_subset", "analysis_dir_name": "output"}
+    # literal "raw" always resolves to the raw column, even when it is renamed
+    assert resolve_ref("raw", config) == "raw_subset"
+    assert resolve_ref("raw_subset", config) == "raw_subset"
+    # a renamed analysis_dir_name re-homes both forms to the new prefix
+    assert resolve_ref("ch2_seg", config) == "output/ch2_seg"
+    assert resolve_ref("analysis/ch2_seg", config) == "output/ch2_seg"
 
 
 def test_warnings_filter():
@@ -638,8 +690,11 @@ def test_get_python_command():
     # interpreter and slurm the default micromamba runner.
     from align_pipeline.utils import get_python_command
 
-    assert get_python_command({"backend": "local"}) == sys.executable
-    assert get_python_command({"backend": "slurm"}) == (
+    assert (
+        get_python_command({"backend": "local", "python_command": None})
+        == sys.executable
+    )
+    assert get_python_command({"backend": "slurm", "python_command": None}) == (
         "~/.local/bin/micromamba run -n align python3"
     )
     assert (
@@ -839,7 +894,7 @@ def test_setup_run_dir_names_runs_by_start_time_and_job_id(tmp_path, monkeypatch
     monkeypatch.setattr(subprocess, "run", lambda *a, **k: None)  # no scontrol
 
     monkeypatch.setenv("ALIGN_INIT_JOB_ID", "4242")
-    run_dir = setup_run_dir(str(tmp_path / "temp_files"))
+    run_dir = setup_run_dir(str(tmp_path / "temp_files"), backend="slurm")
     assert re.fullmatch(r"pipeline_\d{8}-\d{6}_4242", os.path.basename(run_dir))
     (tmp_path / run_dir / "sbatch_output" / "init-1.out").write_text("hello\n")
     concatenate_sbatch_logs(run_dir)
@@ -1081,6 +1136,30 @@ def test_custom_analysis_dir_name(tmp_path):
         rows = list(csv.DictReader(f))
     assert len(rows) == 2
     assert all(float(r["ch1_seg_area"]) > 0 for r in rows)
+
+
+def test_pipeline_runs_with_global_defaults(tmp_path):
+    # Every optional global key left out (backend aside: the default is slurm).
+    config_path = _build_experiment(tmp_path)
+    with open(config_path) as f:
+        config = yaml.safe_load(f)
+    for key in (
+        "analysis_dir_name",
+        "raw_dir_name",
+        "report_format",
+        "get_experiment_time",
+        "n_jobs",
+    ):
+        del config[key]
+    with open(config_path, "w") as f:
+        yaml.safe_dump(config, f)
+
+    result = _run_pipeline(config_path, ["-t", str(tmp_path / "temp")])
+    assert result.returncode == 0, result.stdout + result.stderr
+    report = tmp_path / "exp" / "analysis" / "report"
+    with open(report / "analysis_filemap.csv") as f:
+        columns = next(csv.reader(f))
+    assert {"raw", "analysis/ch1_seg", "ch1_seg_area"} <= set(columns)
 
 
 def test_prefix_free_folder_refs(tmp_path):

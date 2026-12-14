@@ -21,7 +21,7 @@ def get_feature_pixelsize(model_path_and_classes, block_config):
     """
     if model_path_and_classes.get("pixelsizes") is None:
         return None
-    pixelsize = block_config.get("pixelsize")
+    pixelsize = block_config["pixelsize"]
     if pixelsize is None:
         raise ValueError(
             "This QC model was trained with features in µm, please set "
@@ -36,8 +36,8 @@ def main(input_pickle, output_file, block_config, config, filemap, n_jobs=-1):
     block_config = utils.load_pickles(block_config)[0]
     config = utils.load_pickles(config)[0]
 
-    time_regex = config.get("time_regex", r"Time(\d+)")
-    point_regex = config.get("point_regex", r"Point(\d+)")
+    time_regex = config["time_regex"]
+    point_regex = config["point_regex"]
 
     input_files = utils.load_pickles(input_pickle)[0]
     input_images = [f["image_path"] for f in input_files]
@@ -84,7 +84,7 @@ def main(input_pickle, output_file, block_config, config, filemap, n_jobs=-1):
     qc_model_path = os.path.join(
         os.path.dirname(classifier_path), model_path_and_classes["qc_model_path"]
     )
-    import_eggs_from = block_config.get("qc_import_eggs_from", None)
+    import_eggs_from = block_config["qc_import_eggs_from"]
 
     qc_classifier = xgb.XGBClassifier()
     qc_classifier.load_model(qc_model_path)

@@ -13,6 +13,8 @@ from align_toolbox.foundation.file_handling import read_filemap, write_filemap
 from align_toolbox.foundation.image_handling import get_acquisition_date
 from joblib import Parallel, delayed, parallel_config
 
+from align_pipeline.options import fill_global_defaults
+
 # ---- File handling ----
 
 
@@ -86,7 +88,7 @@ def sync_backup_folder(dir, backup_dir):
 
 def get_experiment_subdirs(config):
     experiment_dir = config["experiment_dir"]
-    raw_dir = config.get("raw_dir_name", "raw")
+    raw_dir = config["raw_dir_name"]
     raw_subdir = os.path.join(experiment_dir, raw_dir)
     subdirs = [
         f for f in os.listdir(raw_subdir) if os.path.isdir(os.path.join(raw_subdir, f))
@@ -96,8 +98,8 @@ def get_experiment_subdirs(config):
 
 def get_and_create_folders(config, subdir=None):
     experiment_dir = config["experiment_dir"]
-    analysis_dir_name = config.get("analysis_dir_name", "analysis")
-    raw_dir_name = config.get("raw_dir_name", "raw")
+    analysis_dir_name = config["analysis_dir_name"]
+    raw_dir_name = config["raw_dir_name"]
 
     raw_subdir = os.path.join(experiment_dir, raw_dir_name)
     analysis_subdir = os.path.join(experiment_dir, analysis_dir_name)
@@ -121,13 +123,6 @@ def get_and_create_folders(config, subdir=None):
         report_subdir,
         pipeline_backup_dir,
     )
-
-
-def get_groups(config):
-    try:
-        return config["groups"]
-    except KeyError:
-        return None
 
 
 def get_filter_rule(groups, run_on_option):
@@ -156,8 +151,7 @@ def filter_files_with_filter_rule(file_groups, filter_rule):
 
 
 def filter_files_of_group(files, config, run_on_option):
-    groups = get_groups(config)
-    filter_rule = get_filter_rule(groups, run_on_option)
+    filter_rule = get_filter_rule(config["groups"], run_on_option)
     return filter_files_with_filter_rule(files, filter_rule)
 
 
@@ -174,8 +168,8 @@ def get_output_name(
 ):
     analysis_subdir = config["analysis_subdir"]
     report_subdir = config["report_subdir"]
-    raw_dir_name = config.get("raw_dir_name", "raw")
-    analysis_dir_name = config.get("analysis_dir_name", "analysis")
+    raw_dir_name = config["raw_dir_name"]
+    analysis_dir_name = config["analysis_dir_name"]
 
     split = input_name.split("/")
     if len(split) > 1 and analysis_dir_name in split[0]:
@@ -211,7 +205,7 @@ def get_output_name(
     return output_name
 
 
-def setup_run_dir(temp_dir, backend="slurm"):
+def setup_run_dir(temp_dir, backend):
     # Give the run its own directory under temp_dir (slurm job id, or start time
     # without slurm), create its folder structure and, on slurm, move the
     # launcher's logs in. Returns the run directory. The job id comes from
@@ -302,8 +296,8 @@ def resolve_ref(ref, config):
     # so it can be written with or without the analysis-dir prefix (and survives
     # renaming analysis_dir_name). The literal "raw" and the configured
     # raw_dir_name both map to the raw column; absolute paths pass through.
-    raw_dir_name = config.get("raw_dir_name", "raw")
-    analysis_dir_name = config.get("analysis_dir_name", "analysis")
+    raw_dir_name = config["raw_dir_name"]
+    analysis_dir_name = config["analysis_dir_name"]
     # os.path.isabs misses POSIX absolute paths on Windows; a folder ref is never
     # a leading-slash relative name, so treat a leading "/" as absolute too.
     if os.path.isabs(ref) or ref.startswith("/"):
@@ -463,9 +457,8 @@ def get_acquisition_dates(raw_files, n_jobs, checkpoint_path=None):
 
 def get_experiment_time_from_filemap(experiment_filemap, config, recompute=False):
     experiment_filemap = experiment_filemap.clone()
-    raw_dir_name = config.get("raw_dir_name", "raw")
-    # Low on purpose: this is almost pure IO, more workers can saturate the storage.
-    n_jobs = config.get("experiment_time_n_jobs", 4)
+    raw_dir_name = config["raw_dir_name"]
+    n_jobs = config["experiment_time_n_jobs"]
 
     # When recompute=False, skip rows that already have a valid ExperimentTime.
     # Only process reference rows (global min Time from existing data, needed to
@@ -632,17 +625,14 @@ def cleanup_files(*filepaths):
 
 # ---- SLURM ----
 
-_PIPELINE_DIR = os.path.dirname(os.path.abspath(__file__))
-_REPO_DIR = os.path.dirname(_PIPELINE_DIR)
+_REPO_DIR = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 
 
 def resolve_slurm_config_path(global_config, config_file):
     # Where the SLURM resource file lives: an explicit slurm_config path
     # (relative ones resolved against the main config file's directory), else
     # the bundled default shipped alongside the example config.
-    slurm_config_path = global_config.get("slurm_config")
-    if slurm_config_path is None:
-        return os.path.join(_PIPELINE_DIR, "defaults", "configs", "slurm_config.yaml")
+    slurm_config_path = global_config["slurm_config"]
     if not os.path.isabs(slurm_config_path):
         return os.path.join(
             os.path.dirname(os.path.abspath(config_file)), slurm_config_path
@@ -655,10 +645,11 @@ def merge_slurm_config(global_config, config_file):
     # so the cluster knobs sit in one place. Merge them into the config at
     # startup; inline sbatch_* keys take precedence, so single-file configs keep
     # working. No-op for the local backend.
-    if global_config.get("backend", "slurm") != "slurm":
+    settings = fill_global_defaults(global_config)
+    if settings["backend"] != "slurm":
         return global_config
 
-    slurm_config_path = resolve_slurm_config_path(global_config, config_file)
+    slurm_config_path = resolve_slurm_config_path(settings, config_file)
     if not os.path.exists(slurm_config_path):
         print(f"SLURM config file not found, skipping: {slurm_config_path}")
         return global_config
@@ -670,6 +661,17 @@ def merge_slurm_config(global_config, config_file):
     for key, value in slurm_config.items():
         global_config.setdefault(key, value)
     return global_config
+
+
+def load_config(config_file, experiment_dir=None):
+    """Load a pipeline config, with the SLURM file merged in and the defaults
+    filled. experiment_dir, when given, overrides the one in the file."""
+    with open(config_file) as f:
+        config = yaml.load(f, Loader=yaml.FullLoader)
+    if experiment_dir:
+        config["experiment_dir"] = os.path.abspath(experiment_dir)
+    # Defaults go in last, so they never hide a key set in the SLURM file.
+    return fill_global_defaults(merge_slurm_config(config, config_file))
 
 
 _SBATCH_KEYS = (
@@ -745,7 +747,7 @@ def backup_run_config(global_config, config_file, temp_dir):
     # into the pipeline backup) as a write-only record of the run. Copies the
     # main config, plus the resolved SLURM config for the cluster backend.
     shutil.copy2(config_file, temp_dir)
-    if global_config.get("backend", "slurm") == "slurm":
+    if global_config["backend"] == "slurm":
         slurm_config_path = resolve_slurm_config_path(global_config, config_file)
         if os.path.exists(slurm_config_path):
             shutil.copy2(slurm_config_path, temp_dir)
@@ -785,10 +787,10 @@ def save_version_control_info(temp_dir):
 def get_python_command(config):
     # Prefix to launch python workers: `python_command` if set, else the active
     # interpreter (local) or the default micromamba runner (slurm).
-    python_command = config.get("python_command")
+    python_command = config["python_command"]
     if python_command:
         return python_command
-    if config.get("backend", "slurm") == "local":
+    if config["backend"] == "local":
         return sys.executable
     return "~/.local/bin/micromamba run -n align python3"
 
@@ -874,7 +876,7 @@ def run_command(
     requires_gpu=False,
 ):
     # Local backend: run the worker (and linker) directly instead of submitting to slurm.
-    if config.get("backend", "slurm") == "local":
+    if config["backend"] == "local":
         run_command_local(command, run_linker=run_linker, linker_command=linker_command)
         return
 
@@ -888,7 +890,7 @@ def run_command(
         gpus = None
 
     # Cores requested follow n_jobs when sbatch_cpus is unset (and vice versa).
-    cores = block_slurm.get("sbatch_cpus", config.get("n_jobs"))
+    cores = block_slurm.get("sbatch_cpus", config["n_jobs"])
 
     script_path = create_sbatch_file(
         script_name,

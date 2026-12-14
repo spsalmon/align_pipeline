@@ -13,8 +13,8 @@ def compute_morphological_features_from_file_path(
     straightened_mask_path,
     pixelsize,
     features,
-    time_regex=r"Time(\d+)",
-    point_regex=r"Point(\d+)",
+    time_regex,
+    point_regex,
 ):
     """Compute the volume of a straightened mask."""
     try:
@@ -55,8 +55,8 @@ def main(input_pickle, output_file, block_config, config, n_jobs):
     input_files = utils.load_pickles(input_pickle)[0]
     logging.info(f"Computing volume for {len(input_files)} files.")
 
-    time_regex = config.get("time_regex", r"Time(\d+)")
-    point_regex = config.get("point_regex", r"Point(\d+)")
+    time_regex = config["time_regex"]
+    point_regex = config["point_regex"]
 
     os.makedirs(os.path.dirname(output_file), exist_ok=True)
     with parallel_config(backend="loky", n_jobs=n_jobs):

@@ -4,15 +4,12 @@ flags for the outer/orchestrator job (from sbatch_init).
 """
 
 import argparse
-import os
 import sys
-
-import yaml
 
 from align_pipeline.building_blocks import validate_config
 from align_pipeline.utils import (
     build_resource_directives,
-    merge_slurm_config,
+    load_config,
     resolve_init_slurm,
 )
 
@@ -52,13 +49,7 @@ def sbatch_init_flags(config):
 
 def main():
     args = get_args()
-    with open(args.config) as f:
-        config = yaml.load(f, Loader=yaml.FullLoader)
-    # Mirror init_pipeline: apply the -e override, then merge the slurm config,
-    # so validation sees exactly what the run will.
-    if args.experiment_dir:
-        config["experiment_dir"] = os.path.abspath(args.experiment_dir)
-    config = merge_slurm_config(config, args.config)
+    config = load_config(args.config, args.experiment_dir)
 
     if args.validate:
         try:

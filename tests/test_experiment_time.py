@@ -13,6 +13,7 @@ REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)
 
 from align_pipeline import init_pipeline, utils  # noqa: E402
+from align_pipeline.options import fill_global_defaults  # noqa: E402
 
 T0 = datetime(2026, 1, 1, 12)
 
@@ -41,7 +42,9 @@ def _filemap():
 
 
 def _config(tmp_path):
-    return {"report_subdir": str(tmp_path), "experiment_time_n_jobs": 1}
+    return fill_global_defaults(
+        {"report_subdir": str(tmp_path), "experiment_time_n_jobs": 1}
+    )
 
 
 def test_every_image_is_read_and_stalls_are_kept(tmp_path, reads):
@@ -106,7 +109,7 @@ def test_worker_cap_comes_from_its_own_key(monkeypatch, extra, expected):
         return [T0] * len(raw_files)
 
     monkeypatch.setattr(utils, "get_acquisition_dates", fake_dates)
-    utils.get_experiment_time_from_filemap(_filemap(), extra)
+    utils.get_experiment_time_from_filemap(_filemap(), fill_global_defaults(extra))
     assert seen == {"n_jobs": expected, "checkpoint_path": None}
 
 
@@ -124,13 +127,13 @@ def test_filemap_gets_times_and_checkpoint_is_removed(tmp_path):
             np.zeros((8, 8), dtype=np.uint16),
             metadata={"axes": "YX", "AcquisitionDate": date},
         )
-    config = {
-        "report_subdir": str(report),
-        "report_format": "csv",
-        "raw_subdir": str(raw),
-        "raw_dir_name": "raw",
-        "experiment_time_n_jobs": 2,
-    }
+    config = fill_global_defaults(
+        {
+            "report_subdir": str(report),
+            "raw_subdir": str(raw),
+            "experiment_time_n_jobs": 2,
+        }
+    )
     filemap, _ = init_pipeline.build_or_load_filemap(config)
     assert filemap["ExperimentTime"].to_list() == [0, 600, 1200]
     assert os.listdir(report) == ["analysis_filemap.csv"]
@@ -139,11 +142,10 @@ def test_filemap_gets_times_and_checkpoint_is_removed(tmp_path):
 def test_validate_config_accepts_experiment_time_n_jobs(tmp_path):
     from align_pipeline.building_blocks import validate_config
 
-    validate_config(
-        {
-            "experiment_dir": str(tmp_path),
-            "building_blocks": ["molt_detection"],
-            "molt_detection_columns": [["volume"]],
-            "experiment_time_n_jobs": 4,
-        }
-    )
+    config = {
+        "experiment_dir": str(tmp_path),
+        "building_blocks": ["molt_detection"],
+        "molt_detection_columns": [["volume"]],
+        "experiment_time_n_jobs": 4,
+    }
+    validate_config(fill_global_defaults(config))

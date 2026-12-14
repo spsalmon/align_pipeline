@@ -14,10 +14,10 @@ def quantify_fluorescence_from_file_path(
     source_image_path,
     source_image_channel,
     mask_path,
-    aggregations=["sum"],
-    background_aggregation="median",
-    time_regex=r"Time(\d+)",
-    point_regex=r"Point(\d+)",
+    aggregations,
+    background_aggregation,
+    time_regex,
+    point_regex,
 ):
     """Quantify the fluorescence of an image inside a mask."""
 
@@ -63,8 +63,8 @@ def main(input_pickle, output_file, block_config, config, n_jobs):
     block_config = utils.load_pickles(block_config)[0]
     config = utils.load_pickles(config)[0]
 
-    time_regex = config.get("time_regex", r"Time(\d+)")
-    point_regex = config.get("point_regex", r"Point(\d+)")
+    time_regex = config["time_regex"]
+    point_regex = config["point_regex"]
 
     input_files = utils.load_pickles(input_pickle)[0]
     source_files = [f["source_image_path"] for f in input_files]

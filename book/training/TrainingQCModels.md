@@ -120,7 +120,7 @@ computation), and fails if it isn't set. For models trained without
 
 There is no separate "method" option: the block always loads the joblib
 bundle at `qc_model_path` and uses whichever classifier(s) it points to. See
-`OPTIONS_MAP["quality_control"]` in `align_pipeline/building_blocks.py` for
+`OPTIONS_MAP["quality_control"]` in `align_pipeline/options.py` for
 the full list of accepted keys (`qc_masks`, `qc_images`, `qc_model_path`,
 `qc_import_eggs_from`, `pixelsize`, `rerun_quality_control`).
 

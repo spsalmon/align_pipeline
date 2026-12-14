@@ -57,7 +57,7 @@ def reshape_images_to_original_shape(images, original_shapes, padded_or_cropped=
     return reshaped_images
 
 
-def predict_batch(model, images, image_shapes, device, n_classes, scale_factor=1.0):
+def predict_batch(model, images, image_shapes, device, n_classes, scale_factor):
     if not isinstance(images, torch.Tensor):
         images = torch.from_numpy(images)
     images = images.to(device)
@@ -145,8 +145,8 @@ def deep_learning_segmentation(
     )
     n_classes = model.n_classes
 
-    enforce_n_channels = block_config.get("enforce_n_channels", None)
-    scale_factor = block_config.get("scale_factor", 1.0)
+    enforce_n_channels = block_config["enforce_n_channels"]
+    scale_factor = block_config["scale_factor"]
     preprocessing_fn = get_prediction_augmentation_from_model(
         model, enforce_n_channels=enforce_n_channels
     )
@@ -284,7 +284,7 @@ def cellpose_segmentation(
     from cellpose import models
 
     gpu = torch.cuda.is_available()
-    batch_size = block_config.get("batch_size", 8)
+    batch_size = block_config["batch_size"]
     model = models.CellposeModel(gpu=gpu, pretrained_model=block_config["model_path"])
     for (_, image), output_path in zip(
         prefetch_images_cellpose(input_files, channel=segmentation_channels),
@@ -307,7 +307,7 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
     input_files, output_files = utils.load_pickles(input_pickle, output_pickle)
     os.makedirs(os.path.dirname(output_files[0]), exist_ok=True)
 
-    segmentation_channels = block_config.get("segmentation_channels", None)
+    segmentation_channels = block_config["segmentation_channels"]
 
     is_stack, (z_dim, t_dim) = image_handling.check_if_stack(
         input_files[0][0], channels_to_keep=segmentation_channels

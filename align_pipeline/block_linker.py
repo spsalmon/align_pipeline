@@ -63,8 +63,8 @@ def update_experiment_filemap(
     previous_block,
     previous_subdir,
     report_subdir,
-    time_regex=r"Time(\d+)",
-    point_regex=r"Point(\d+)",
+    time_regex,
+    point_regex,
 ):
     """Update experiment_filemap based on previous block's return type."""
     filemap_path = config["filemap_path"]
@@ -93,7 +93,7 @@ def update_experiment_filemap(
                 experiment_filemap,
                 filemap_path,
                 result,
-                keep_unmatched=config.get("rerun_mode", False),
+                keep_unmatched=config["rerun_mode"],
             )
     return experiment_filemap
 
@@ -142,7 +142,7 @@ def main():
     # On successful completion, optionally reclaim this run's scratch. Runs after
     # the backup sync above, so nothing durable is lost.
     finished = current_block_index >= len(building_blocks)
-    if finished and previous_config.get("cleanup_on_success", False):
+    if finished and previous_config["cleanup_on_success"]:
         cleanup_run(temp_dir)
 
 
@@ -192,8 +192,8 @@ def _link(result, current_block_index, building_blocks):
         )
         pipeline_backup_dir = previous_config["pipeline_backup_dir"]
         try:
-            time_regex = previous_config.get("time_regex", r"Time(\d+)")
-            point_regex = previous_config.get("point_regex", r"Point(\d+)")
+            time_regex = previous_config["time_regex"]
+            point_regex = previous_config["point_regex"]
             report_subdir = previous_config["report_subdir"]
 
             # Sync backup folder

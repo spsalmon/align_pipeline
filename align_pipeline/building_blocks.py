@@ -10,6 +10,14 @@ from abc import ABC, abstractmethod
 import numpy as np
 from align_toolbox.foundation.file_handling import add_dir_to_experiment_filemap
 
+from align_pipeline.options import (
+    ALL_OPTION_KEYS,
+    DEFAULT_OPTIONS,
+    GLOBAL_CONFIG_KEYS,
+    OPTIONS_MAP,
+    PATH_OPTIONS,
+    REQUIRED_GLOBAL_KEYS,
+)
 from align_pipeline.utils import (
     create_linker_command,
     get_input_and_output_files,
@@ -18,169 +26,6 @@ from align_pipeline.utils import (
     pickle_objects,
     resolve_ref,
     run_command,
-)
-
-# Resolve bundled scripts/models relative to this package, so the pipeline
-# works regardless of the current working directory.
-_PIPELINE_DIR = os.path.dirname(os.path.abspath(__file__))
-
-OPTIONS_MAP = {
-    "segmentation": [
-        "rerun_segmentation",
-        "segmentation_column",
-        "segmentation_name_suffix",
-        "segmentation_method",
-        "segmentation_channels",
-        "pixelsize",
-        "gaussian_filter_sigma",
-        "model_path",
-        "predict_on_tiles",
-        "tiler_config",
-        "enforce_n_channels",
-        "scale_factor",
-        "activation_layer",
-        "batch_size",
-    ],
-    "straightening": [
-        "rerun_straightening",
-        "straightening_source",
-        "straightening_masks",
-        "keep_biggest_object",
-        "straightening_alignment",
-        "cache_warper",
-    ],
-    "morphology_computation": [
-        "rerun_morphology_computation",
-        "morphology_computation_masks",
-        "pixelsize",
-        "morphological_features",
-    ],
-    "quality_control": [
-        "rerun_quality_control",
-        "qc_images",
-        "qc_masks",
-        "qc_model_path",
-        "qc_import_eggs_from",
-        "pixelsize",
-    ],
-    "molt_detection": [
-        "rerun_molt_detection",
-        "molt_detection_method",
-        "molt_detection_columns",
-        "molt_detection_model_path",
-        "molt_detection_volume",  # deprecated, use "molt_detection_columns" instead
-        "molt_detection_batch_size",
-    ],
-    "fluorescence_quantification": [
-        "rerun_fluorescence_quantification",
-        "fluorescence_quantification_source",
-        "fluorescence_quantification_masks",
-        "fluorescence_quantification_aggregations",
-        "fluorescence_background_aggregation",
-    ],
-    "custom": [
-        "rerun_custom",
-        "custom_script_path",
-        "custom_script_name",
-        "custom_script_return_type",
-        "custom_script_parameters",
-        "custom_script_requires_gpu",
-    ],
-}
-
-DEFAULT_OPTIONS = {
-    "segmentation": {
-        # default options for segmentation, allows user to make their config file shorter
-        "rerun_segmentation": [False],
-        "segmentation_column": ["raw"],
-        "segmentation_name_suffix": [None],
-        "gaussian_filter_sigma": [1.0],
-        "predict_on_tiles": [False],
-        "tiler_config": [None],
-        "enforce_n_channels": [None],
-        "activation_layer": [None],
-        "model_path": [None],
-        "batch_size": [1],
-        "scale_factor": [1.0],
-    },
-    "straightening": {
-        "rerun_straightening": [False],
-        "keep_biggest_object": [False],
-        "straightening_alignment": [None],
-        "cache_warper": [False],
-    },
-    "morphology_computation": {
-        "rerun_morphology_computation": [False],
-        "morphological_features": [["volume", "length", "area"]],
-    },
-    "quality_control": {
-        "rerun_quality_control": [False],
-        "qc_import_eggs_from": [None],
-        # only used by models trained with pixel sizes, see the QC worker
-        "pixelsize": [None],
-    },
-    "molt_detection": {
-        "rerun_molt_detection": [False],
-        "molt_detection_method": ["deep_learning"],
-        "molt_detection_model_path": [
-            os.path.join(
-                _PIPELINE_DIR, "defaults", "models", "molt_detection_model.ckpt"
-            )
-        ],
-        "molt_detection_batch_size": [1],
-        "molt_detection_volume": [
-            None
-        ],  # deprecated, use "molt_detection_columns" instead, this is for backward compatibility
-    },
-    "fluorescence_quantification": {
-        "rerun_fluorescence_quantification": [False],
-        "fluorescence_background_aggregation": ["median"],
-    },
-    "custom": {
-        "rerun_custom": [False],
-        "custom_script_requires_gpu": [False],
-    },
-}
-
-# User-settable top-level keys that are not per-block options. Keep this in sync
-# when adding a new config key: validate_config rejects any key that is neither
-# here, a per-block option (OPTIONS_MAP), nor an sbatch_* SLURM key.
-GLOBAL_CONFIG_KEYS = frozenset(
-    {
-        "experiment_dir",
-        "analysis_dir_name",
-        "raw_dir_name",
-        "temp_dir",
-        "cleanup_on_success",
-        "report_format",
-        "get_experiment_time",
-        "experiment_time_n_jobs",
-        "overwrite_annotated_filemap",
-        "rerun_mode",
-        "rerun_max_time_after_m4",
-        "time_regex",
-        "point_regex",
-        "n_jobs",
-        "backend",
-        "slurm_config",
-        "python_command",
-        "building_blocks",
-        "groups",
-    }
-)
-
-# Every per-block option name, flattened across block types.
-ALL_OPTION_KEYS = frozenset(
-    option for options in OPTIONS_MAP.values() for option in options
-)
-
-# Option keys whose values are input files/dirs that must exist before the run.
-# Only inputs the user supplies -- never a folder an earlier block produces.
-PATH_OPTIONS = (
-    "model_path",
-    "qc_model_path",
-    "molt_detection_model_path",
-    "custom_script_path",
 )
 
 
@@ -224,17 +69,12 @@ class BuildingBlock(ABC):
         config,
         pickled_filemap_path=None,
     ):
-        # Worker compute parallelism (joblib --n_jobs), needed by every backend.
-        # Falls back to the SLURM cpu request so configs that only set
-        # sbatch_cpus keep working.
-        n_jobs = config.get("n_jobs", config.get("sbatch_cpus", 1))
-
         # Run the worker as a module, so it resolves by import rather than by a
         # working-directory-relative path.
         command = (
             f"{python_command} -m {self.worker_module} --input {input_pickle_path} "
             f"--output {output_pickle_path} --block_config {pickled_block_config} "
-            f"--config {pickled_config} --n_jobs {n_jobs}"
+            f"--config {pickled_config} --n_jobs {config['n_jobs']}"
         )
 
         if pickled_filemap_path is not None:
@@ -463,7 +303,7 @@ class StraighteningBuildingBlock(BuildingBlock):
             "subdir",
             worker_module,
         )
-        alignment = self.block_config.get("straightening_alignment")
+        alignment = self.block_config["straightening_alignment"]
         if alignment is not None and (
             not isinstance(alignment, (list, tuple))
             or len(alignment) != 2
@@ -492,7 +332,7 @@ class StraighteningBuildingBlock(BuildingBlock):
             resolve_ref(block_config["straightening_source"][0], config),
             resolve_ref(block_config["straightening_masks"], config),
         ]
-        alignment = block_config.get("straightening_alignment")
+        alignment = block_config["straightening_alignment"]
         if alignment is not None:
             columns.append(resolve_ref(alignment[0], config))
 
@@ -717,7 +557,7 @@ class CustomBuildingBlock(BuildingBlock):
             block_config,
             block_config["custom_script_return_type"],
             None,
-            requires_gpu=block_config.get("custom_script_requires_gpu", False),
+            requires_gpu=block_config["custom_script_requires_gpu"],
             requires_filemap=False,
         )
 
@@ -779,7 +619,7 @@ def validate_config(config):
     # problem and raises them together, rather than failing on the first.
     errors = []
 
-    for key in ("experiment_dir", "building_blocks"):
+    for key in REQUIRED_GLOBAL_KEYS:
         if key not in config:
             errors.append(f"missing required key '{key}'")
 
@@ -845,13 +685,13 @@ def validate_config(config):
             if isinstance(value, str) and not os.path.isfile(value):
                 errors.append(f"'{option}' file does not exist: {value}")
 
-    backend = config.get("backend", "slurm")
+    backend = config["backend"]
     if backend not in ("slurm", "local"):
         errors.append(f"'backend' must be 'slurm' or 'local', got '{backend}'")
 
-    if not isinstance(config.get("rerun_mode", False), bool):
+    if not isinstance(config["rerun_mode"], bool):
         errors.append("'rerun_mode' must be True or False")
-    max_time_after_m4 = config.get("rerun_max_time_after_m4")
+    max_time_after_m4 = config["rerun_max_time_after_m4"]
     if max_time_after_m4 is not None and (
         isinstance(max_time_after_m4, bool)
         or not isinstance(max_time_after_m4, int)
@@ -862,7 +702,7 @@ def validate_config(config):
             f"got {max_time_after_m4!r}"
         )
 
-    report_format = config.get("report_format", "csv")
+    report_format = config["report_format"]
     if report_format not in ("csv", "parquet"):
         errors.append(
             f"'report_format' must be 'csv' or 'parquet', got '{report_format}'"

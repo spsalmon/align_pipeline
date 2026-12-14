@@ -12,6 +12,7 @@ from align_toolbox.foundation.file_handling import (
 )
 
 sys.path.append(str(Path(__file__).parent.parent))
+from align_pipeline.options import fill_global_defaults  # noqa: E402
 from align_pipeline.utils import (  # noqa: E402
     get_experiment_time_from_filemap,
     remove_acquisition_dates_checkpoint,
@@ -183,7 +184,9 @@ if __name__ == "__main__":
     )
 
     if "ExperimentTime" not in experiment_filemap.columns and extract_experiment_time:
-        config = {"raw_dir_name": "raw", "report_subdir": matlab_report_dir}
+        config = fill_global_defaults(
+            {"raw_dir_name": "raw", "report_subdir": matlab_report_dir}
+        )
         experiment_time = get_experiment_time_from_filemap(experiment_filemap, config)
         experiment_filemap = experiment_filemap.with_columns(
             pl.Series("ExperimentTime", experiment_time)

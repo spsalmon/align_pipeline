@@ -7,6 +7,8 @@ step are documented in the
 [building blocks](https://spsalmon.github.io/align_pipeline/building-blocks/buildingblock/)
 section.
 
+A general option that is left out, or set to `null`, takes its default value.
+
 Get a working configuration to start from with:
 
 ```bash

@@ -80,8 +80,8 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
     input_files, output_files = utils.load_pickles(input_pickle, output_pickle)
     os.makedirs(os.path.dirname(output_files[0]), exist_ok=True)
 
-    segmentation_channels = block_config.get("segmentation_channels", None)
-    segmentation_method = block_config.get("segmentation_method", None)
+    segmentation_channels = block_config["segmentation_channels"]
+    segmentation_method = block_config["segmentation_method"]
 
     is_stack, (z_dim, t_dim) = check_if_stack(
         input_files[0][0], channels_to_keep=segmentation_channels

@@ -310,10 +310,10 @@ def main(input_dataframe_path, output_file, block_config, config, n_jobs):
     block_config = utils.load_pickles(block_config)[0]
     config = utils.load_pickles(config)[0]
 
-    method = block_config.get("molt_detection_method", "legacy")
+    method = block_config["molt_detection_method"]
 
     if method == "deep_learning":
-        model_path = block_config.get("molt_detection_model_path", None)
+        model_path = block_config["molt_detection_model_path"]
         if model_path is None:
             raise ValueError("Model path must be provided for deep learning method.")
         if not os.path.exists(model_path):
@@ -355,7 +355,7 @@ def main(input_dataframe_path, output_file, block_config, config, n_jobs):
             analysis_filemap,
             molt_detection_columns,
             model_path,
-            batch_size=block_config.get("molt_detection_batch_size", 1),
+            batch_size=block_config["molt_detection_batch_size"],
         )
 
     # compute other features at each molt

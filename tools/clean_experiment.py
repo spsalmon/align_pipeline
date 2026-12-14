@@ -28,6 +28,7 @@ from align_toolbox.foundation.file_handling import read_filemap, write_filemap
 sys.path.append(str(Path(__file__).parent.parent))
 from align_pipeline.init_pipeline import SUPPORTED_FILEMAP_FORMATS  # noqa: E402
 from align_pipeline.init_pipeline import find_existing_filemap  # noqa: E402
+from align_pipeline.options import DEFAULT_OPTIONS  # noqa: E402
 from align_pipeline.utils import get_rerun_skip_rows  # noqa: E402
 
 KEY_COLUMNS = ("Time", "Point")
@@ -45,8 +46,8 @@ def get_args():
     parser.add_argument(
         "-a",
         "--analysis_dir_name",
-        default="analysis",
-        help="Name of the analysis folder inside the experiment (default: analysis).",
+        default=DEFAULT_OPTIONS["global"]["analysis_dir_name"],
+        help="Name of the analysis folder inside the experiment (default: %(default)s).",
     )
     parser.add_argument(
         "-m",
@@ -59,8 +60,8 @@ def get_args():
     parser.add_argument(
         "-r",
         "--raw_dir_name",
-        default="raw",
-        help="Name of the raw folder inside the experiment (default: raw).",
+        default=DEFAULT_OPTIONS["global"]["raw_dir_name"],
+        help="Name of the raw folder inside the experiment (default: %(default)s).",
     )
     parser.add_argument(
         "-n",
