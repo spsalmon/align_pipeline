@@ -710,6 +710,21 @@ def resolve_block_slurm(config, block_name):
     )
 
 
+def resolve_block_n_jobs(config, block_name):
+    # Worker processes for a block. On slurm they follow the CPUs its job gets: a
+    # per-block sbatch_cpus override sets them, otherwise the global n_jobs
+    # applies, capped at the shared sbatch_cpus.
+    n_jobs = config["n_jobs"]
+    if config["backend"] != "slurm":
+        return n_jobs
+    cpus = resolve_block_slurm(config, block_name).get("sbatch_cpus")
+    if cpus is None:
+        return n_jobs
+    if "sbatch_cpus" in config.get("sbatch_overrides", {}).get(block_name, {}):
+        return cpus
+    return min(n_jobs, cpus)
+
+
 def resolve_init_slurm(config):
     # Effective SLURM resources for the outer/orchestrator job: the shared
     # defaults (minus the GPU, which the init job never needs) overlaid with

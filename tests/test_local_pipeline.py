@@ -22,6 +22,8 @@ yaml = pytest.importorskip("yaml")
 REPO_ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, REPO_ROOT)  # import the package directly for unit tests
 
+from align_pipeline.options import OPTIONS_MAP  # noqa: E402
+
 
 def _write_image(path, blob_width):
     # 3-channel image with a bright rectangle in channel 0 (a worm proxy).
@@ -579,6 +581,76 @@ def test_resolve_block_slurm_default_and_override():
     assert seg["sbatch_gpus"] == "rtx6000:1"
     assert seg["sbatch_memory"] == "32G"  # override wins
     assert seg["sbatch_cpus"] == 8  # default kept
+
+
+@pytest.mark.parametrize(
+    "settings, expected",
+    [
+        ({"n_jobs": 32, "sbatch_cpus": 32}, 32),
+        ({"n_jobs": 32, "sbatch_cpus": 8}, 8),  # capped at the allocation
+        ({"n_jobs": 4, "sbatch_cpus": 32}, 4),  # a lower n_jobs is kept
+        ({"n_jobs": 4}, 4),  # no cpu request
+        ({"n_jobs": 32, "sbatch_cpus": 32, "override": 8}, 8),
+        ({"n_jobs": 32, "sbatch_cpus": 32, "override": 64}, 64),
+        ({"n_jobs": 32, "override": 8, "backend": "local"}, 32),
+    ],
+)
+def test_resolve_block_n_jobs(settings, expected):
+    from align_pipeline.utils import resolve_block_n_jobs
+
+    config = {"backend": "slurm", **settings}
+    if "override" in config:
+        config["sbatch_overrides"] = {
+            "straightening": {"sbatch_cpus": config["override"]}
+        }
+    assert resolve_block_n_jobs(config, "straightening") == expected
+
+
+@pytest.mark.parametrize("block_name", list(OPTIONS_MAP))
+def test_block_cpu_override_reaches_worker(tmp_path, monkeypatch, block_name):
+    # For every block type, the sbatch script requests the overridden CPUs and
+    # the worker gets the same number, on its command line or (custom scripts)
+    # through the pickled config.
+    from align_pipeline import building_blocks, utils
+
+    monkeypatch.setattr(utils.subprocess, "run", lambda *args, **kwargs: None)
+    block_config = {
+        "name": block_name,
+        "segmentation_method": "threshold",
+        "straightening_alignment": None,
+        "qc_images": None,
+        f"rerun_{block_name}": True,
+        "custom_script_path": "script.py",
+        "custom_script_name": "script",
+        "custom_script_return_type": "csv",
+        "custom_script_parameters": [],
+        "custom_script_requires_gpu": False,
+    }
+    block = building_blocks.create_building_blocks({0: block_config})[0]
+    monkeypatch.setattr(block, "get_output_name", lambda *args: str(tmp_path / "out"))
+    monkeypatch.setattr(
+        block, "get_input_and_output_files", lambda *args: (["in"], ["out"])
+    )
+    (tmp_path / "pickles").mkdir()
+    config = {
+        "backend": "slurm",
+        "python_command": "python",
+        "temp_dir": str(tmp_path),
+        "analysis_subdir": str(tmp_path),
+        "n_jobs": 32,
+        "sbatch_cpus": 32,
+        "sbatch_overrides": {block_name: {"sbatch_cpus": 6}},
+    }
+
+    block.run(None, config)
+
+    script = (tmp_path / "batch" / f"{block_name}.sh").read_text()
+    assert "#SBATCH -c 6\n" in script
+    if block_name != "custom":
+        assert "--n_jobs 6" in script
+    pickled_config = script.split("--config ")[1].split()[0]
+    assert utils.load_pickles(pickled_config)[0]["n_jobs"] == 6
+    assert config["n_jobs"] == 32  # the shared config is left alone
 
 
 def test_resolve_init_slurm():

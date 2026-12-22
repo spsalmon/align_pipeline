@@ -416,7 +416,8 @@ def main(input_pickle, output_pickle, block_config, n_jobs):
 
     # allows us to request the same number of cores and not run into OOM issues when straightening big stacks
     # temporary fix
-    n_jobs = n_jobs if not is_stack else n_jobs // 4
+    # "or 1": joblib rejects 0, which a block given fewer than 4 cores would get
+    n_jobs = n_jobs if not is_stack else n_jobs // 4 or 1
 
     cache_warper = block_config["cache_warper"]
     cache, cache_path, n_records = {}, None, 0

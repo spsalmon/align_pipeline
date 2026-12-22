@@ -66,8 +66,8 @@ def _run_block(tmp_path, source_dir, mask_dir, out_name, channels, cache_warper)
         with open(path, "wb") as f:
             pickle.dump(obj, f)
         paths.append(str(path))
-    # n_jobs is divided by 4 for stacks
-    straightening.main(*paths, n_jobs=4)
+    # n_jobs is divided by 4 for stacks; fewer than 4 must still leave one worker
+    straightening.main(*paths, n_jobs=2)
     return [imread(o) for o in outputs]
 
 

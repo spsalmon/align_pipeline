@@ -25,6 +25,7 @@ from align_pipeline.utils import (
     get_output_name,
     get_python_command,
     pickle_objects,
+    resolve_block_n_jobs,
     resolve_ref,
     run_command,
 )
@@ -83,6 +84,9 @@ class BuildingBlock(ABC):
         return command
 
     def run(self, experiment_filemap, config, subdir=None):
+        # Set on a copy of the config, which is also pickled for the worker, so
+        # custom scripts reading n_jobs from it get the block's value too.
+        config = {**config, "n_jobs": resolve_block_n_jobs(config, self.name)}
         block_config = self.block_config
         python_command = get_python_command(config)
         temp_dir = config["temp_dir"]

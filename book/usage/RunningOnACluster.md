@@ -52,6 +52,17 @@ sbatch_overrides:
 The keys are block names (`segmentation`, `straightening`, ...). Everything not
 listed is taken from the defaults above.
 
+`sbatch_cpus` also sets how many images the block processes in parallel: a block
+with its own `sbatch_cpus` uses that number instead of the global `n_jobs`. Blocks
+without one use `n_jobs`, capped at the default `sbatch_cpus`. Lowering it is
+therefore also the way to reduce the load a block puts on shared storage:
+
+```yaml
+sbatch_overrides:
+  fluorescence_quantification:
+    sbatch_cpus: 4
+```
+
 ## The orchestrator job
 
 One extra job runs the pipeline itself: it reads the configuration, builds the

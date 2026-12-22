@@ -25,6 +25,8 @@ sbatch_gpus: "rtx6000:1"
 # Per-block-type overrides, merged over the defaults above (only list what
 # differs). Keyed by block name (segmentation, straightening, ...). Scalar keys
 # replace the default; sbatch_extra_options entries are appended to it.
+# sbatch_cpus also sets how many images the block processes in parallel,
+# replacing n_jobs for that block.
 # sbatch_overrides:
 #   segmentation:
 #     sbatch_gpus: "rtx6000:1"

@@ -220,7 +220,7 @@ def deep_learning_segmentation(
                             )
                         predictions = list(predictions)
 
-                with parallel_config(backend="threading", n_jobs=n_jobs // 2):
+                with parallel_config(backend="threading", n_jobs=n_jobs // 2 or 1):
                     Parallel()(
                         delayed(save_prediction)(prediction, output_path)
                         for prediction, output_path in zip(predictions, output_files)

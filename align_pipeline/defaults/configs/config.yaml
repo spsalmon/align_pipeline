@@ -31,7 +31,9 @@ experiment_time_n_jobs: 4
 time_regex: 'Time(\d+)'
 point_regex: 'Point(\d+)'
 
-# Compute parallelism for the workers (all backends): joblib --n_jobs.
+# Compute parallelism for the workers (all backends): joblib --n_jobs. With slurm
+# it is capped at sbatch_cpus, and a block with its own sbatch_cpus (under
+# sbatch_overrides) uses that instead.
 n_jobs: 32
 
 # Execution backend: "slurm" (default, submits cluster jobs) or "local" (runs
