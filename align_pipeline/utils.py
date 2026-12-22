@@ -650,8 +650,8 @@ def merge_slurm_config(global_config, config_file):
         return global_config
 
     slurm_config_path = resolve_slurm_config_path(settings, config_file)
-    if not os.path.exists(slurm_config_path):
-        print(f"SLURM config file not found, skipping: {slurm_config_path}")
+    if not os.path.isfile(slurm_config_path):
+        # Reported by validate_config, along with any other config problem.
         return global_config
 
     with open(slurm_config_path) as f:
@@ -671,7 +671,11 @@ def load_config(config_file, experiment_dir=None):
     if experiment_dir:
         config["experiment_dir"] = os.path.abspath(experiment_dir)
     # Defaults go in last, so they never hide a key set in the SLURM file.
-    return fill_global_defaults(merge_slurm_config(config, config_file))
+    config = fill_global_defaults(merge_slurm_config(config, config_file))
+    # Absolute from here on, so validate_config can check it without knowing where
+    # the config file is.
+    config["slurm_config"] = resolve_slurm_config_path(config, config_file)
+    return config
 
 
 _SBATCH_KEYS = (

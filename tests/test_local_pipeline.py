@@ -173,6 +173,34 @@ def test_validate_config_reports_all_errors_at_once():
     assert "report_format" in message
 
 
+@pytest.mark.parametrize(
+    "backend, slurm_config, valid",
+    [
+        ("slurm", "missing.yaml", False),
+        ("slurm", "slurm.yaml", True),  # relative to the config file, not the cwd
+        ("slurm", None, True),  # bundled default
+        ("local", "missing.yaml", True),  # not used
+    ],
+)
+def test_validate_config_slurm_config_path(tmp_path, backend, slurm_config, valid):
+    from align_pipeline.building_blocks import validate_config
+    from align_pipeline.utils import load_config
+
+    (tmp_path / "slurm.yaml").write_text("sbatch_cpus: 8\n")
+    config_path = tmp_path / "config.yaml"
+    config_path.write_text(
+        yaml.safe_dump(
+            _valid_config() | {"backend": backend, "slurm_config": slurm_config}
+        )
+    )
+    config = load_config(config_path)
+    if valid:
+        validate_config(config)
+    else:
+        with pytest.raises(ValueError, match="'slurm_config' file does not exist"):
+            validate_config(config)
+
+
 def test_validate_config_unknown_key():
     from align_pipeline.building_blocks import validate_config
 
@@ -544,8 +572,9 @@ def test_merge_slurm_config_resolves_relative_sibling(tmp_path):
     assert merged["sbatch_cpus"] == 4  # inline wins
 
 
-def test_merge_slurm_config_missing_is_skipped(tmp_path):
-    # A missing slurm_config is skipped, leaving the config untouched.
+def test_merge_slurm_config_missing_is_left_to_validation(tmp_path):
+    # Merging a missing slurm_config leaves the config untouched, so
+    # validate_config can report it with the other problems.
     from align_pipeline.utils import merge_slurm_config
 
     config_path = tmp_path / "config.yaml"

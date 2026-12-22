@@ -696,6 +696,9 @@ def validate_config(config):
     backend = config["backend"]
     if backend not in ("slurm", "local"):
         errors.append(f"'backend' must be 'slurm' or 'local', got '{backend}'")
+    # Only read by the SLURM backend, so a local run does not need it.
+    if backend == "slurm" and not os.path.isfile(config["slurm_config"]):
+        errors.append(f"'slurm_config' file does not exist: {config['slurm_config']}")
 
     if not isinstance(config["rerun_mode"], bool):
         errors.append("'rerun_mode' must be True or False")

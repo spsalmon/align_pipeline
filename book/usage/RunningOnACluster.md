@@ -17,7 +17,9 @@ These resource requests live in their own file, next to your main configuration:
 slurm_config: "slurm_config.yaml"
 ```
 
-The path is relative to the main configuration file. `align init-configs` copies both files together for this reason.
+The path is relative to the main configuration file, and the pipeline refuses to
+start if the file does not exist. If you leave `slurm_config` out, the file bundled
+with the pipeline is used. `align init-configs` copies both files together for this reason.
 
 The file looks like this:
 
